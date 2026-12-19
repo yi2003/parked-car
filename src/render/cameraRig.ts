@@ -1,0 +1,296 @@
+// Camera system: orthographic top-down, damped 3D chase, driver cockpit with
+// live mirrors, free orbit inspect, and a backup-camera PiP. Mirrors and the
+// backup feed render into low-res WebGLRenderTargets (throttled to 30 Hz) and
+// are composited as horizontally flipped HUD quads in one overlay pass.
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { LAYER_INTERIOR, type VehicleRig } from '../assets/vehicleLoader';
+import { LAYER_BACKUP, LAYER_CEILING, LAYER_OVERLAY } from './environment';
+
+export type CameraMode = 'top' | 'chase' | 'cockpit' | 'orbit';
+export const CAMERA_MODES: CameraMode[] = ['top', 'chase', 'cockpit', 'orbit'];
+export const CAMERA_LABELS: Record<CameraMode, string> = { top: 'Top-down', chase: 'Chase', cockpit: 'Driver', orbit: 'Orbit' };
+
+export interface InsetRect {
+  id: 'mirrorL' | 'mirrorR' | 'mirrorRear' | 'backup';
+  x: number; // CSS px from the left
+  y: number; // CSS px from the top
+  w: number;
+  h: number;
+  label: string;
+}
+
+const MIRROR_W = 256;
+const MIRROR_H = 160;
+const MIRROR_HZ = 30;
+
+/** Screen layout of mirror / backup insets (shared by WebGL compositing and the React frames). */
+export function insetLayout(width: number, height: number, mode: CameraMode, backup: boolean): InsetRect[] {
+  const out: InsetRect[] = [];
+  const mobile = width < 720;
+  const top = mobile ? 108 : 64;
+  if (mode === 'cockpit') {
+    const mw = mobile ? Math.min(118, (width - 40) / 3) : Math.min(256, Math.max(170, width * 0.17));
+    const mh = (mw * MIRROR_H) / MIRROR_W;
+    const rw = mobile ? mw : mw * 1.2;
+    const rh = (rw * MIRROR_H) / MIRROR_W;
+    if (mobile) {
+      const gap = (width - mw * 2 - rw) / 4;
+      out.push({ id: 'mirrorL', x: gap, y: top, w: mw, h: mh, label: 'L' });
+      out.push({ id: 'mirrorRear', x: gap * 2 + mw, y: top, w: rw, h: rh, label: 'REAR' });
+      out.push({ id: 'mirrorR', x: gap * 3 + mw + rw, y: top, w: mw, h: mh, label: 'R' });
+    } else {
+      out.push({ id: 'mirrorRear', x: (width - rw) / 2, y: top, w: rw, h: rh, label: 'REAR' });
+      // Side mirrors sit low in the corners, clear of the HUD panels and the windshield.
+      const my = Math.max(height * 0.44, Math.min(height * 0.6, height - mh - 175));
+      out.push({ id: 'mirrorL', x: 16, y: my, w: mw, h: mh, label: 'L' });
+      out.push({ id: 'mirrorR', x: width - mw - 16, y: my, w: mw, h: mh, label: 'R' });
+    }
+  }
+  if (backup) {
+    const bw = mobile ? Math.min(220, width * 0.56) : Math.min(380, Math.max(240, width * 0.24));
+    const bh = (bw * 200) / 320;
+    if (mode === 'cockpit') {
+      const y = mobile ? top + 90 : height * 0.44 + 10;
+      out.push({ id: 'backup', x: (width - bw) / 2, y: mobile ? y : Math.min(y, height - bh - 150), w: bw, h: bh, label: 'BACKUP' });
+    } else {
+      out.push({ id: 'backup', x: width - bw - 16, y: top + (mobile ? 0 : 4), w: bw, h: bh, label: 'BACKUP' });
+    }
+  }
+  return out;
+}
+
+export class CameraRig {
+  mode: CameraMode = 'chase';
+  readonly top: THREE.OrthographicCamera;
+  readonly chase: THREE.PerspectiveCamera;
+  readonly cockpit: THREE.PerspectiveCamera;
+  readonly orbitCam: THREE.PerspectiveCamera;
+  readonly orbit: OrbitControls;
+  private mirrors: { id: InsetRect['id']; cam: THREE.PerspectiveCamera; rt: THREE.WebGLRenderTarget; anchor: string }[];
+  private hudScene = new THREE.Scene();
+  private hudCam = new THREE.OrthographicCamera(0, 1, 1, 0, -1, 1);
+  private quads = new Map<InsetRect['id'], THREE.Mesh>();
+  private lastMirror = -1;
+  private lastBackup = -1;
+  topZoom = 20;
+  glance = 0; // -1 left, +1 right
+  private glanceSmooth = 0;
+  private chasePos = new THREE.Vector3();
+  private chaseLook = new THREE.Vector3();
+  private chaseInit = false;
+  private topCenter = new THREE.Vector3();
+  ceiling: number | undefined;
+  backupEnabled = false;
+  insets: InsetRect[] = [];
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.top = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
+    this.top.up.set(0, 0, 1); // +Z (forward) is screen-up, car's right is screen-right
+    this.chase = new THREE.PerspectiveCamera(55, 1, 0.1, 400);
+    this.cockpit = new THREE.PerspectiveCamera(72, 1, 0.03, 400);
+    this.orbitCam = new THREE.PerspectiveCamera(50, 1, 0.05, 400);
+    this.orbit = new OrbitControls(this.orbitCam, canvas);
+    this.orbit.enableDamping = true;
+    this.orbit.maxPolarAngle = Math.PI * 0.49;
+    this.orbit.minDistance = 1.2;
+    this.orbit.maxDistance = 40;
+    this.orbit.enabled = false;
+
+    this.top.layers.enable(LAYER_OVERLAY);
+    this.orbitCam.layers.enable(LAYER_OVERLAY);
+    for (const c of [this.top, this.chase, this.cockpit, this.orbitCam]) c.layers.enable(LAYER_INTERIOR);
+    for (const c of [this.chase, this.cockpit]) {
+      c.layers.enable(LAYER_CEILING);
+      c.layers.enable(LAYER_OVERLAY);
+    }
+
+    const mk = (id: InsetRect['id'], anchor: string, fov: number, w: number, h: number) => {
+      const cam = new THREE.PerspectiveCamera(fov, w / h, 0.05, 120);
+      cam.layers.enable(LAYER_CEILING);
+      if (id === 'backup') cam.layers.enable(LAYER_BACKUP);
+      const rt = new THREE.WebGLRenderTarget(w, h, { samples: 2 });
+      rt.texture.colorSpace = THREE.SRGBColorSpace;
+      return { id, cam, rt, anchor };
+    };
+    this.mirrors = [
+      mk('mirrorL', 'cam_mirror_L', 30, MIRROR_W, MIRROR_H),
+      mk('mirrorR', 'cam_mirror_R', 30, MIRROR_W, MIRROR_H),
+      mk('mirrorRear', 'cam_mirror_rear', 34, MIRROR_W, MIRROR_H),
+      mk('backup', 'cam_backup', 118, 320, 200),
+    ];
+    for (const m of this.mirrors) {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      // Horizontally flipped like a real mirror (backup cameras are mirrored too).
+      const uv = geo.attributes.uv as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setX(i, 1 - uv.getX(i));
+      const quad = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ map: m.rt.texture, toneMapped: false }));
+      quad.visible = false;
+      this.hudScene.add(quad);
+      this.quads.set(m.id, quad);
+    }
+  }
+
+  get active(): THREE.Camera {
+    return this.mode === 'top' ? this.top : this.mode === 'chase' ? this.chase : this.mode === 'cockpit' ? this.cockpit : this.orbitCam;
+  }
+
+  setMode(mode: CameraMode, rig: VehicleRig | null) {
+    this.mode = mode;
+    this.orbit.enabled = mode === 'orbit';
+    if (mode === 'orbit' && rig) {
+      const t = new THREE.Vector3();
+      rig.pivot.getWorldPosition(t);
+      this.orbit.target.copy(t);
+      this.orbitCam.position.copy(t).add(new THREE.Vector3(5, 4, -6).applyAxisAngle(new THREE.Vector3(0, 1, 0), rig.root.rotation.y));
+      if (this.ceiling) this.orbitCam.position.y = Math.min(this.orbitCam.position.y, this.ceiling + 8);
+      this.orbit.update();
+    }
+    this.chaseInit = false;
+  }
+
+  resize(w: number, h: number) {
+    const a = w / h;
+    for (const c of [this.chase, this.cockpit, this.orbitCam]) {
+      c.aspect = a;
+      c.updateProjectionMatrix();
+    }
+    this.cockpit.fov = a < 0.8 ? 88 : 72;
+    this.cockpit.updateProjectionMatrix();
+    this.updateTopFrustum(w, h);
+    this.hudCam.left = 0;
+    this.hudCam.right = w;
+    this.hudCam.top = h;
+    this.hudCam.bottom = 0;
+    this.hudCam.updateProjectionMatrix();
+  }
+
+  private updateTopFrustum(w = this.canvas.clientWidth, h = this.canvas.clientHeight) {
+    const a = w / Math.max(1, h);
+    const half = this.topZoom / 2;
+    // Keep at least `topZoom` meters visible along the shorter screen axis.
+    const hh = a >= 1 ? half : half / a;
+    this.top.left = -hh * a;
+    this.top.right = hh * a;
+    this.top.top = hh;
+    this.top.bottom = -hh;
+    this.top.updateProjectionMatrix();
+  }
+
+  zoomTop(factor: number) {
+    this.topZoom = Math.min(60, Math.max(8, this.topZoom * factor));
+    this.updateTopFrustum();
+  }
+
+  /** Per-frame camera placement. `steer` is the road-wheel angle, `dir` the travel direction. */
+  update(rig: VehicleRig, center: THREE.Vector3, heading: number, steer: number, dir: number, dt: number, focus?: THREE.Vector3) {
+    const k = 1 - Math.exp(-dt * 4);
+    if (this.mode === 'top') {
+      const goal = center.clone();
+      if (focus) goal.lerp(focus, 0.3);
+      if (!this.chaseInit) this.topCenter.copy(goal);
+      this.topCenter.lerp(goal, 1 - Math.exp(-dt * 3));
+      this.top.position.set(this.topCenter.x, 60, this.topCenter.z);
+      this.top.lookAt(this.topCenter.x, 0, this.topCenter.z);
+      this.chaseInit = true;
+    } else if (this.mode === 'chase') {
+      const fwd = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
+      const left = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
+      // Reversing: pull back and up so the space behind the car is in view.
+      const portrait = this.chase.aspect < 0.8 ? 1.45 : 1;
+      const back = (dir < 0 ? 7.4 : 6.4) * portrait;
+      let height = (dir < 0 ? 4.6 : 2.9) * portrait;
+      if (this.ceiling) height = Math.min(height, this.ceiling - 0.35);
+      // Shift slightly toward the steering direction; when reversing, swing to look behind.
+      const pos = center.clone().addScaledVector(fwd, -back).addScaledVector(left, steer * 3.2).setY(height);
+      const look = center.clone().addScaledVector(fwd, dir < 0 ? -1.4 : 2.2).addScaledVector(left, steer * 4.5).setY(0.6);
+      if (!this.chaseInit) {
+        this.chasePos.copy(pos);
+        this.chaseLook.copy(look);
+        this.chaseInit = true;
+      }
+      this.chasePos.lerp(pos, k);
+      this.chaseLook.lerp(look, k * 1.4);
+      this.chase.position.copy(this.chasePos);
+      this.chase.lookAt(this.chaseLook);
+    } else if (this.mode === 'cockpit') {
+      this.glanceSmooth += (this.glance - this.glanceSmooth) * (1 - Math.exp(-dt * 8));
+      const a = rig.anchors.cam_driver;
+      a.updateWorldMatrix(true, false);
+      a.getWorldPosition(this.cockpit.position);
+      const q = new THREE.Quaternion();
+      a.getWorldQuaternion(q);
+      // Anchors look along +Z; three.js cameras look along -Z.
+      const yaw = Math.PI - this.glanceSmooth * 1.15;
+      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, yaw, 0, 'YXZ')));
+      this.cockpit.quaternion.copy(q);
+      // Lean the head when glancing so the B-pillar does not fill the view.
+      this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12));
+    } else {
+      const t = new THREE.Vector3();
+      rig.pivot.getWorldPosition(t);
+      this.orbitCam.position.add(t.clone().sub(this.orbit.target));
+      this.orbit.target.copy(t);
+      this.orbit.update();
+    }
+  }
+
+  private placeAnchored(cam: THREE.PerspectiveCamera, rig: VehicleRig, anchor: string) {
+    const a = rig.anchors[anchor as keyof VehicleRig['anchors']];
+    a.updateWorldMatrix(true, false);
+    a.getWorldPosition(cam.position);
+    a.getWorldQuaternion(cam.quaternion);
+    cam.quaternion.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+  }
+
+  /** Render the frame: main view, throttled mirror/backup targets, and HUD insets. */
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, rig: VehicleRig, time: number) {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    this.insets = insetLayout(w, h, this.mode, this.backupEnabled);
+    const want = new Set(this.insets.map((r) => r.id));
+    const mirrorsDue = time - this.lastMirror >= 1 / MIRROR_HZ - 1e-4;
+    const backupDue = time - this.lastBackup >= 1 / MIRROR_HZ - 1e-4;
+    const prevTarget = renderer.getRenderTarget();
+    for (const m of this.mirrors) {
+      if (!want.has(m.id)) continue;
+      if (m.id === 'backup' ? !backupDue : !mirrorsDue) continue;
+      this.placeAnchored(m.cam, rig, m.anchor);
+      renderer.setRenderTarget(m.rt);
+      renderer.clear();
+      renderer.render(scene, m.cam);
+    }
+    if (mirrorsDue && this.mode === 'cockpit') this.lastMirror = time;
+    if (backupDue && this.backupEnabled) this.lastBackup = time;
+    renderer.setRenderTarget(prevTarget);
+    // The top-down camera hovers 60 m up: fog would black out garage/dusk scenes.
+    const fog = scene.fog;
+    if (this.mode === 'top' || this.mode === 'orbit') scene.fog = null;
+    renderer.render(scene, this.active);
+    scene.fog = fog;
+
+    if (!this.insets.length) return;
+    for (const [id, q] of this.quads) {
+      const r = this.insets.find((x) => x.id === id);
+      q.visible = !!r;
+      if (!r) continue;
+      q.scale.set(r.w, r.h, 1);
+      q.position.set(r.x + r.w / 2, h - (r.y + r.h / 2), 0);
+    }
+    const auto = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(this.hudScene, this.hudCam);
+    renderer.autoClear = auto;
+  }
+
+  dispose() {
+    for (const m of this.mirrors) m.rt.dispose();
+    for (const q of this.quads.values()) {
+      q.geometry.dispose();
+      (q.material as THREE.Material).dispose();
+    }
+    this.orbit.dispose();
+  }
+}

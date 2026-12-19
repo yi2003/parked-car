@@ -1,0 +1,34 @@
+{
+  "name": "parking-sim",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Realistic 3D web parking simulator — Three.js + Blender .glb pipeline, metric Ackermann physics.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "build:vehicles": "vite-node scripts/build-vehicles.ts",
+    "postinstall": "node scripts/copy-draco.mjs"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/react": "^18.3.33",
+    "@types/react-dom": "^18.3.7",
+    "@types/three": "^0.172.0",
+    "@vitejs/plugin-react": "^4.7.0",
+    "draco3dgltf": "^1.5.9",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
+  }
+}

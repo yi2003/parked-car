@@ -1,0 +1,295 @@
+// Three.js scene owner: renderer, lighting + image-based reflections per
+// scenario mood, procedural environment, player vehicle rig (.glb, with a
+// procedural fallback hot-swapped when the file arrives), traffic NPC, Learn
+// overlays and the camera rig. Everything is disposed on level reset.
+
+import * as THREE from 'three';
+import type { BuiltScenario, Lighting } from '../levels/scenarios';
+import { bodyCenterOffset, VEHICLES, type VehicleSpec } from '../levels/vehicles';
+import { applyVehicleState, disposeObject, loadVehicle, makeRig, type VehicleRig } from '../assets/vehicleLoader';
+import { localToWorld } from '../physics/ackermann';
+import type { Vec2 } from '../physics/collision';
+import type { Simulation } from '../game/simulation';
+import { buildEnvironment, contactShadows, type Environment } from './environment';
+import { disposeEnvironmentMaps, environmentMap } from './envMap';
+import { Overlays } from './overlays';
+import { CameraRig, type CameraMode } from './cameraRig';
+
+interface Mood {
+  sky: number;
+  fog: [number, number];
+  hemi: [number, number, number];
+  sun: number;
+  sunColor: number;
+  sunDir: [number, number, number];
+  exposure: number;
+  headlights: number;
+  /** Strength of the procedural environment map (reflections + soft fill). */
+  env: number;
+}
+
+const MOODS: Record<Lighting, Mood> = {
+  day: { sky: 0xa9cdf0, fog: [60, 190], hemi: [0xe4f1ff, 0x5b5648, 0.55], sun: 2.6, sunColor: 0xfff4e0, sunDir: [-0.45, 1, 0.3], exposure: 1.0, headlights: 0.45, env: 0.75 },
+  overcast: { sky: 0xb9c1ca, fog: [45, 150], hemi: [0xdde3ea, 0x55524c, 0.85], sun: 0.9, sunColor: 0xeef2f7, sunDir: [0.3, 1, 0.2], exposure: 1.05, headlights: 0.8, env: 0.85 },
+  dusk: { sky: 0x2b2a45, fog: [25, 110], hemi: [0x6a6fa8, 0x2a2018, 0.3], sun: 0.55, sunColor: 0xff9a5a, sunDir: [-1, 0.35, -0.6], exposure: 1.15, headlights: 2.4, env: 0.7 },
+  garage: { sky: 0x0d0f12, fog: [14, 48], hemi: [0x9aa6b8, 0x2a2826, 0.22], sun: 0.45, sunColor: 0xdfe8ff, sunDir: [0.2, 1, 0.1], exposure: 1.1, headlights: 2.6, env: 1.0 },
+};
+
+export class SceneManager {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly cameras: CameraRig;
+  rig: VehicleRig | null = null;
+  overlays: Overlays | null = null;
+  private env: Environment | null = null;
+  private moodObjs: THREE.Object3D[] = [];
+  private sun: THREE.DirectionalLight | null = null;
+  private headSpot: THREE.SpotLight | null = null;
+  private npcRig: VehicleRig | null = null;
+  private spec: VehicleSpec | null = null;
+  private mood: Mood = MOODS.day;
+  private flashUntil = 0;
+  private playerShadow: THREE.InstancedMesh | null = null;
+  private shadowDisposables: { dispose(): void }[] = [];
+  private vehicleToken = 0;
+  onVehicleSource?: (src: 'glb' | 'procedural') => void;
+
+  constructor(private canvas: HTMLCanvasElement) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+    const mobile = Math.min(window.innerWidth, window.innerHeight) < 600;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false; // updated once per frame, reused by mirrors
+    this.cameras = new CameraRig(canvas);
+    this.resize();
+  }
+
+  get isMobile() {
+    return this.canvas.clientWidth < 720;
+  }
+
+  setScenario(built: BuiltScenario, showTarget: boolean) {
+    this.clearScenario();
+    const L = built.layout;
+    this.mood = MOODS[L.lighting];
+    this.scene.background = new THREE.Color(this.mood.sky);
+    this.scene.fog = new THREE.Fog(this.mood.sky, this.mood.fog[0], this.mood.fog[1]);
+    this.renderer.toneMappingExposure = this.mood.exposure;
+    this.scene.environment = environmentMap(this.renderer, L.lighting);
+    this.scene.environmentIntensity = this.mood.env;
+
+    const hemi = new THREE.HemisphereLight(this.mood.hemi[0], this.mood.hemi[1], this.mood.hemi[2]);
+    const sun = new THREE.DirectionalLight(this.mood.sunColor, this.mood.sun);
+    const d = new THREE.Vector3(...this.mood.sunDir).normalize();
+    sun.position.copy(d.multiplyScalar(40));
+    sun.castShadow = true;
+    const sz = this.isMobile ? 1024 : 2048;
+    sun.shadow.mapSize.set(sz, sz);
+    const sc = sun.shadow.camera;
+    sc.left = sc.bottom = -24;
+    sc.right = sc.top = 24;
+    sc.near = 1;
+    sc.far = 120;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.03;
+    this.scene.add(hemi, sun, sun.target);
+    this.sun = sun;
+    this.moodObjs.push(hemi, sun, sun.target);
+    if (L.lighting === 'garage') {
+      // A few real point lights along the aisle; fixtures elsewhere are emissive only.
+      const t = L.target;
+      for (const [x, z] of [
+        [t.cx + 3, t.cz],
+        [0.5, t.cz - 7],
+        [0.5, t.cz + 7],
+        [0.5, L.start.z],
+      ]) {
+        const p = new THREE.PointLight(0xe8f0ff, 9, 13, 1.4);
+        p.position.set(x, (L.ceiling ?? 2.4) - 0.15, z);
+        this.scene.add(p);
+        this.moodObjs.push(p);
+      }
+    }
+
+    this.env = buildEnvironment(built);
+    this.scene.add(this.env.group);
+    this.overlays = new Overlays(built.spec, L.target, showTarget);
+    this.scene.add(this.overlays.group);
+    this.cameras.ceiling = L.ceiling;
+    this.setVehicle(built.spec);
+
+    // Soft contact shadow that follows the player's car.
+    this.playerShadow = contactShadows([new THREE.Matrix4()], (x) => (this.shadowDisposables.push(x), x));
+    this.scene.add(this.playerShadow);
+
+    if (L.traffic) {
+      const npcSpec = VEHICLES.sedan;
+      this.npcRig = makeRig(npcSpec, 0x4f6d8a);
+      this.npcRig.root.scale.set(1.82 / npcSpec.width, 1, 4.6 / npcSpec.length);
+      this.npcRig.root.visible = false;
+      this.scene.add(this.npcRig.root);
+    }
+  }
+
+  private setVehicle(spec: VehicleSpec) {
+    this.spec = spec;
+    const token = ++this.vehicleToken;
+    const attach = (rig: VehicleRig) => {
+      if (token !== this.vehicleToken) {
+        if (rig.source === 'glb') disposeObject(rig.root);
+        return;
+      }
+      if (this.rig) {
+        this.scene.remove(this.rig.root);
+        disposeObject(this.rig.root);
+      }
+      if (this.headSpot) this.headSpot.removeFromParent();
+      this.rig = rig;
+      this.scene.add(rig.root);
+      if (this.mood.headlights > 1) {
+        const spot = new THREE.SpotLight(0xfff1d8, 30, 26, 0.55, 0.5, 1.2);
+        spot.position.set(0, 0.7, spec.wheelbase + spec.frontOverhang);
+        spot.target.position.set(0, 0, spec.wheelbase + 12);
+        rig.root.add(spot, spot.target);
+        this.headSpot = spot;
+      }
+      this.onVehicleSource?.(rig.source);
+    };
+    attach(loadVehicle(spec, attach));
+  }
+
+  private clearScenario() {
+    this.vehicleToken++;
+    for (const o of this.moodObjs) this.scene.remove(o);
+    this.moodObjs = [];
+    if (this.env) {
+      this.scene.remove(this.env.group);
+      this.env.dispose();
+      this.env = null;
+    }
+    if (this.overlays) {
+      this.scene.remove(this.overlays.group);
+      this.overlays.dispose();
+      this.overlays = null;
+    }
+    if (this.rig) {
+      this.scene.remove(this.rig.root);
+      disposeObject(this.rig.root);
+      this.rig = null;
+    }
+    if (this.npcRig) {
+      this.scene.remove(this.npcRig.root);
+      disposeObject(this.npcRig.root);
+      this.npcRig = null;
+    }
+    this.headSpot = null;
+    if (this.playerShadow) {
+      this.scene.remove(this.playerShadow);
+      this.playerShadow.dispose();
+      this.playerShadow = null;
+    }
+    this.shadowDisposables.forEach((d) => d.dispose());
+    this.shadowDisposables = [];
+  }
+
+  flashNpc(time: number) {
+    this.flashUntil = time + 0.7;
+  }
+
+  burst(point: Vec2, height: number, normal: Vec2, strength: number) {
+    this.overlays?.burst(point, height, normal, strength);
+  }
+
+  setCamera(mode: CameraMode) {
+    this.cameras.setMode(mode, this.rig);
+  }
+
+  update(sim: Simulation, dt: number, opts: { brake: boolean; backup: boolean; focus?: Vec2 }) {
+    if (!this.rig || !this.spec) return;
+    const s = sim.state;
+    applyVehicleState(this.rig, this.spec, s, sim.susp, {
+      brake: opts.brake,
+      reverse: s.gear === 'R',
+      headIntensity: this.mood.headlights,
+    });
+
+    // Traffic NPC.
+    if (this.npcRig) {
+      const npc = sim.traffic;
+      const on = !!npc && npc.active;
+      this.npcRig.root.visible = on;
+      if (npc && on) {
+        const p = npc.pose;
+        const c = bodyCenterOffset(VEHICLES.sedan) * (4.6 / VEHICLES.sedan.length);
+        const rear = localToWorld(p, 0, -c);
+        this.npcRig.root.position.set(rear.x, 0, rear.z);
+        this.npcRig.root.rotation.y = p.heading;
+        for (let i = 0; i < 4; i++) this.npcRig.wheels[i].rotation.x += (npc.v * dt) / VEHICLES.sedan.wheelRadius;
+        const flash = sim.time < this.flashUntil && Math.floor((this.flashUntil - sim.time) * 6) % 2 === 0;
+        for (const m of this.npcRig.lights.head) m.emissiveIntensity = flash ? 6 : this.mood.headlights;
+        for (const m of this.npcRig.lights.brake) m.emissiveIntensity = npc.v < 0.5 ? 3 : 0.35;
+      }
+    }
+
+    const center = new THREE.Vector3();
+    const bc = sim.bodyCenter();
+    if (this.playerShadow) {
+      const m = new THREE.Matrix4().compose(
+        new THREE.Vector3(bc.x, 0.013, bc.z),
+        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), s.heading),
+        new THREE.Vector3(this.spec.width * 1.12, 1, this.spec.length * 1.06),
+      );
+      this.playerShadow.setMatrixAt(0, m);
+      this.playerShadow.instanceMatrix.needsUpdate = true;
+      this.playerShadow.computeBoundingSphere();
+    }
+    center.set(bc.x, 0.6, bc.z);
+    const dir = s.gear === 'R' ? -1 : s.v < -0.05 ? -1 : 1;
+    const focus = opts.focus ? new THREE.Vector3(opts.focus.x, 0, opts.focus.z) : undefined;
+    this.cameras.backupEnabled = opts.backup;
+    this.cameras.update(this.rig, center, s.heading, sim.delta, dir, dt, focus);
+    this.overlays?.update(s, sim.delta, sim.markers, sim.time, dt, opts.backup);
+
+    // Keep the shadow frustum centered on the car.
+    if (this.sun) {
+      const d = new THREE.Vector3(...this.mood.sunDir).normalize().multiplyScalar(40);
+      this.sun.position.set(bc.x + d.x, d.y, bc.z + d.z);
+      this.sun.target.position.set(bc.x, 0, bc.z);
+      this.sun.target.updateMatrixWorld();
+    }
+  }
+
+  render(time: number) {
+    if (!this.rig) return;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.cameras.render(this.renderer, this.scene, this.rig, time);
+  }
+
+  resize() {
+    const w = this.canvas.clientWidth || window.innerWidth;
+    const h = this.canvas.clientHeight || window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.cameras.resize(w, h);
+  }
+
+  /** Render one frame synchronously and grab it (drawing buffer is valid right after render). */
+  snapshot(time: number): string {
+    this.render(time);
+    return this.renderer.domElement.toDataURL('image/jpeg', 0.85);
+  }
+
+  stats() {
+    const i = this.renderer.info;
+    return { geometries: i.memory.geometries, textures: i.memory.textures, calls: i.render.calls, triangles: i.render.triangles };
+  }
+
+  dispose() {
+    this.clearScenario();
+    disposeEnvironmentMaps();
+    this.cameras.dispose();
+    this.renderer.dispose();
+  }
+}

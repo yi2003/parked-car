@@ -1,0 +1,111 @@
+# Blender → `.glb` Vehicle Asset Guide
+
+The app ships one Draco `.glb` per vehicle in `public/models/vehicles/`
+(`hatchback`, `sedan`, `suv`, `pickup`, plus `coupe`, used for the "luxury"
+parked cars). They are generated, not hand-modelled: `npm run build:vehicles`
+runs `scripts/build-vehicles.ts`, which builds each car with the sculpted
+generator in `src/assets/carBuilder.ts`, exports it with three's `GLTFExporter`
+and welds, dedups and Draco-compresses it with glTF-Transform (~130 KB each).
+`npm run build:vehicles -- sedan` rebuilds one.
+
+To use a Blender model instead, export it to `public/models/vehicles/<id>.glb`
+following this contract. It replaces the generated car everywhere: the player's
+car, the traffic NPC and the parked cars (which are instanced from the same
+file with per-car paint). No code changes.
+
+If the file is missing, still loading, or breaks the contract, the app keeps
+the procedural model and logs the reason in the console
+(`[vehicleLoader] …`). The FPS line at the bottom right shows `.glb model` when
+yours is active.
+
+## 1. Units, origin, orientation
+
+- [ ] Scene units: **Metric, Unit Scale 1.0**, so 1 Blender unit = 1 m.
+- [ ] **Apply Scale & Rotation** (Ctrl+A) on every object before export.
+- [ ] Origin `(0, 0, 0)` sits **on the ground (Y = 0) directly under the rear-axle center**.
+- [ ] The car faces **+Z** in glTF (Blender **−Y** forward with the exporter's default *+Y Up*).
+      The car's right side is −X and its left side is +X.
+- [ ] Match the metric spec: front axle at `z = wheelbase`, wheel centers at `x = ±track/2`.
+      The loader warns if `wheel_FL` is more than 8 cm off the wheelbase.
+
+| id | length × width | wheelbase | track | overhang F / R | wheel radius |
+|---|---|---|---|---|---|
+| hatchback | 4.28 × 1.79 | 2.62 | 1.54 | 0.86 / 0.80 | 0.315 |
+| sedan | 4.88 × 1.84 | 2.82 | 1.58 | 0.98 / 1.08 | 0.33 |
+| suv | 4.75 × 1.92 | 2.89 | 1.64 | 0.92 / 0.94 | 0.36 |
+| pickup | 5.89 × 2.03 | 3.69 | 1.72 | 0.99 / 1.21 | 0.40 |
+| coupe (NPC only) | see `MODEL_SPECS` in `src/levels/vehicles.ts` | | | | |
+
+Collision uses the metric spec (chamfered footprint), not your mesh. Keep the
+body within the length × width box.
+
+## 2. Required hierarchy (object names are case-sensitive)
+
+```
+<root>                     any name; origin as above
+├── body                   REQUIRED  chassis + interior; receives suspension pitch/roll
+│   ├── interior           optional  cabin (dash, seats…): hidden in mirror feeds, skipped for parked cars
+│   │   └── … steering_wheel  optional  pivot at hub; rotates on its local Z (engine sets rotation.z)
+│   ├── light_head         optional  emissive material(s)   (alias: headlights)
+│   ├── light_brake        optional  emissive material(s)   (alias: brakelights)
+│   ├── light_reverse      optional  emissive material(s)   (alias: reverselights)
+│   ├── turn_L / turn_R    optional  emissive amber lenses
+│   ├── cam_driver         optional  Empty at the driver's eyes, 1.15–1.45 m high
+│   ├── cam_mirror_L       optional  Empty at the left mirror glass
+│   ├── cam_mirror_R       optional  Empty at the right mirror glass
+│   ├── cam_mirror_rear    optional  Empty at the interior mirror
+│   └── cam_backup         optional  Empty at the rear camera (tilted down ~30°)
+├── steer_FL               recommended  Empty at the FL hub; the engine yaws it (Y)
+│   └── wheel_FL           REQUIRED  origin at the hub center; spins about local X
+├── steer_FR
+│   └── wheel_FR           REQUIRED
+├── wheel_RL               REQUIRED
+└── wheel_RR               REQUIRED
+```
+
+- `steer_FL` / `steer_FR` are generated automatically if missing.
+- Camera Empties look along their **local +Z** in glTF terms (the same as the car's
+  forward axis). Rotate mirror and backup Empties 180° to face backwards. Missing
+  camera Empties get sensible defaults from the vehicle spec.
+- `steering_wheel` may sit anywhere under `body` (the generated cars nest it in
+  `interior → steering_column` so the column rake carries it).
+- Name the car-paint material **`paint`**. Each rig gets its own clone of it, so NPC
+  and parked cars can be recolored; parked-car instancing tints it per instance.
+- Use one material per light group with **Emission** enabled. The loader clones
+  light materials and drives `emissiveIntensity` itself: brake = brake pedal,
+  reverse = gear R, head = scene lighting.
+- The engine overwrites `steering_wheel.rotation.z` with −(steering angle), up to
+  ±540°, so a left turn is counter-clockwise from the driver's seat. Model the wheel at
+  its straight-ahead pose.
+
+## 3. Export settings (File → Export → glTF 2.0)
+
+- [ ] Format: **glTF Binary (.glb)**
+- [ ] Include: Selected Objects or Visible Objects; **Custom Properties off**
+- [ ] Transform: **+Y Up** on
+- [ ] Data → Mesh: Apply Modifiers, UVs, Normals; Materials: Export
+- [ ] Data → Compression: **Draco on** (level 6, position 14 bits, normal 10, UV 12)
+- [ ] Animation: off (the engine animates the named nodes)
+- [ ] Target **≤ 500 KB** per vehicle: about 25–40k triangles, shared Principled BSDF
+      materials (matte trim, metallic paint, glass with Alpha Blend), 1k textures at most.
+
+The Draco decoder ships in `public/draco/` (copied from three.js by `npm install`),
+so it also works offline.
+
+## 4. Verify
+
+`/dev/vehicle-viewer.html` (dev server only) shows one model on a turntable:
+`?model=suv&src=glb|proc&env=day|garage`, with buttons to steer, brake and
+reverse, and `&cam=x,y,z,tx,ty,tz&fov=72` for a fixed camera (e.g. the driver's eye).
+
+
+1. `npm run dev`, choose a scenario that uses your vehicle (or pick it in Learn Mode).
+2. Bottom-right must read `.glb model`. Read any `[vehicleLoader]` console warnings.
+3. Press **C** to step through the cameras. In Driver view, check the eye height, the
+   A-pillar and that the mirrors show the car's own flanks. Steer to check that
+   the front wheels yaw (inner > outer), all four wheels spin and the steering
+   wheel turns.
+4. Press **2** (R). The reverse lights should glow and the backup camera should open.
+
+For a starter file to edit in Blender, import one of the shipped `.glb` files. They
+already follow this contract, including the camera Empties.
