@@ -69,5 +69,6 @@ See [`docs/BLENDER_ASSET_GUIDE.md`](docs/BLENDER_ASSET_GUIDE.md) to add your own
 
 Dev helpers: `npx vite-node scripts/solve-all.ts [id]` prints every demo plan,
 `npx vite-node scripts/plot-scenario.ts <id> out.svg` plots a layout and its path,
-`npm run build:vehicles [-- id]` regenerates the vehicle `.glb` files, and
+`npm run build:vehicles [-- id]` rebuilds the vehicle `.glb` files in Blender
+(`BLENDER=/path/to/blender`, 4.2+; see the asset guide), and
 `/dev/vehicle-viewer.html` previews a model on the dev server.

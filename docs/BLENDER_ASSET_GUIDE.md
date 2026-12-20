@@ -2,11 +2,44 @@
 
 The app ships one Draco `.glb` per vehicle in `public/models/vehicles/`
 (`hatchback`, `sedan`, `suv`, `pickup`, plus `coupe`, used for the "luxury"
-parked cars). They are generated, not hand-modelled: `npm run build:vehicles`
-runs `scripts/build-vehicles.ts`, which builds each car with the sculpted
-generator in `src/assets/carBuilder.ts`, exports it with three's `GLTFExporter`
-and welds, dedups and Draco-compresses it with glTF-Transform (~130 KB each).
-`npm run build:vehicles -- sedan` rebuilds one.
+parked cars). They are modelled in Blender by a script, so they can be rebuilt
+exactly:
+
+```
+BLENDER=/path/to/blender npm run build:vehicles          # all five (≈40 s)
+BLENDER=/path/to/blender npm run build:vehicles -- sedan # one
+```
+
+`scripts/build-vehicles-blender.ts` passes the metric specs from
+`src/levels/vehicles.ts` to `scripts/blender/build_vehicles.py`, runs Blender
+(4.2 or newer) headless, then checks every file against the contract below
+(nodes, wheel positions, unrotated wheel/steer nodes, materials, generator,
+500 KB budget) and fails the build on any problem. What the Blender script does:
+
+- **Body:** a closed lofted shell (superellipse sections, plan-view nose/tail
+  curves, crown line, tumblehome). Exact **Boolean** modifiers cut the cabin
+  opening (its walls become door cards and floor), add wheel tubs and cut the
+  wheel arches (their walls become the well liners). A **Bevel** rounds the cut
+  edges, and a **Data Transfer** of custom normals from the uncut skin keeps the
+  paint reflections smooth across the cuts.
+- **Greenhouse:** lofted window frame given real thickness with **Solidify**
+  (headliner on the inside), plus separate glass panes.
+- **Details:** lamps, grille, chrome bars, plates, door shut lines, handles,
+  rocker cladding (bisected along an exact line) and wheel-arch flares that
+  follow the body surface. Plate text is extruded Blender font geometry.
+- **Wheels:** lathed tyre with shoulders and tread grooves, a rim face with
+  Boolean-cut spoke windows and a bevel, hub, lug nuts, brake disc and caliper.
+  One mesh is shared by all four wheels.
+- **Cabin:** bevelled dash, binnacle, gauges, screen, vents, seats, steering
+  column and wheel, interior mirror, and all camera Empties.
+
+The script models directly in glTF axes (+Y up, +Z forward) and exports with
+*+Y Up* **off**, so coordinates are written unchanged. To edit a car by hand,
+import its `.glb` (the importer converts it to Blender's Z-up), then export it
+with the settings in section 3.
+
+`npm run build:vehicles:procedural` still writes the older TypeScript-generated
+versions (`src/assets/carBuilder.ts`), which are also the runtime fallback.
 
 To use a Blender model instead, export it to `public/models/vehicles/<id>.glb`
 following this contract. It replaces the generated car everywhere: the player's
@@ -86,7 +119,7 @@ body within the length × width box.
 - [ ] Data → Mesh: Apply Modifiers, UVs, Normals; Materials: Export
 - [ ] Data → Compression: **Draco on** (level 6, position 14 bits, normal 10, UV 12)
 - [ ] Animation: off (the engine animates the named nodes)
-- [ ] Target **≤ 500 KB** per vehicle: about 25–40k triangles, shared Principled BSDF
+- [ ] Target **≤ 500 KB** per vehicle (the shipped cars: 52–61k triangles, ~150 KB), shared Principled BSDF
       materials (matte trim, metallic paint, glass with Alpha Blend), 1k textures at most.
 
 The Draco decoder ships in `public/draco/` (copied from three.js by `npm install`),

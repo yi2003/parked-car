@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "build:vehicles": "vite-node scripts/build-vehicles.ts",
+    "build:vehicles": "vite-node scripts/build-vehicles-blender.ts",
+    "build:vehicles:procedural": "vite-node scripts/build-vehicles.ts",
     "postinstall": "node scripts/copy-draco.mjs"
   },
   "dependencies": {
