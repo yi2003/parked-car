@@ -175,14 +175,19 @@ export function buildProceduralRig(spec: CarSpec, color?: number): VehicleRig {
   return rigFromObject(spec, buildProceduralCar(spec, color), 'procedural');
 }
 
-const glbCache = new Map<ModelId, Promise<THREE.Group | null>>();
-const loaded = new Map<ModelId, THREE.Group>();
+const glbCache = new Map<string, Promise<THREE.Group | null>>();
+const loaded = new Map<string, THREE.Group>();
 
-/** Fetch + parse /models/vehicles/<id>.glb. Resolves null when absent or invalid (retried on the next call). */
-export function fetchVehicleGlb(id: ModelId): Promise<THREE.Group | null> {
-  let p = glbCache.get(id);
+/**
+ * Fetch + parse /models/vehicles/<id>.glb (or the `<id>.lod.glb` background
+ * copy: no cabin contents, decimated, same node contract). Resolves null when
+ * absent or invalid (retried on the next call).
+ */
+export function fetchVehicleGlb(id: ModelId, lod = false): Promise<THREE.Group | null> {
+  const key = lod ? `${id}.lod` : id;
+  let p = glbCache.get(key);
   if (!p) {
-    const url = `${import.meta.env.BASE_URL}models/vehicles/${id}.glb`;
+    const url = `${import.meta.env.BASE_URL}models/vehicles/${key}.glb`;
     p = fetch(url, { method: 'HEAD' })
       .then((r) => {
         const type = r.headers.get('content-type') ?? '';
@@ -194,40 +199,44 @@ export function fetchVehicleGlb(id: ModelId): Promise<THREE.Group | null> {
             try {
               rigFromObject(MODEL_SPECS[id], scene.clone(true), 'glb'); // contract check
             } catch (e) {
-              console.warn(`[vehicleLoader] ${id}.glb does not follow the Blender contract: ${(e as Error).message}`);
+              console.warn(`[vehicleLoader] ${key}.glb does not follow the Blender contract: ${(e as Error).message}`);
               return null;
             }
-            loaded.set(id, scene);
+            loaded.set(key, scene);
             return scene;
           });
       })
       .catch((e) => {
-        console.warn(`[vehicleLoader] ${id}.glb failed to load, using procedural model`, e);
+        console.warn(`[vehicleLoader] ${key}.glb failed to load, using ${lod ? 'the full model' : 'procedural model'}`, e);
         return null;
       })
       .then((scene) => {
-        if (!scene) glbCache.delete(id); // a file dropped in later is picked up on the next level load
+        if (!scene) glbCache.delete(key); // a file dropped in later is picked up on the next level load
         return scene;
       });
-    glbCache.set(id, p);
+    glbCache.set(key, p);
   }
   return p;
 }
 
-/** Warm the model cache (all drivable cars + NPC bodies). Never rejects; gives up after `timeoutMs`. */
+/** Warm the model cache (all drivable cars, plus their background LODs). Never rejects; gives up after `timeoutMs`. */
 export function preloadVehicleModels(timeoutMs = 6000): Promise<void> {
-  const all = Promise.all((Object.keys(MODEL_SPECS) as ModelId[]).map((id) => fetchVehicleGlb(id))).then(() => undefined);
+  const ids = Object.keys(MODEL_SPECS) as ModelId[];
+  const all = Promise.all(ids.flatMap((id) => [fetchVehicleGlb(id), fetchVehicleGlb(id, true)])).then(() => undefined);
   return Promise.race([all, new Promise<void>((r) => setTimeout(r, timeoutMs))]);
 }
 
-/** The parsed .glb scene for a model if it is already loaded (used for instancing parked cars). */
-export function loadedModel(id: ModelId): THREE.Group | null {
-  return loaded.get(id) ?? null;
+/**
+ * The parsed .glb scene for a model if it is already loaded. `lod` prefers
+ * the background copy (parked and passing cars) and falls back to the full one.
+ */
+export function loadedModel(id: ModelId, lod = false): THREE.Group | null {
+  return (lod ? loaded.get(`${id}.lod`) : undefined) ?? loaded.get(id) ?? null;
 }
 
-/** A rig for `spec`: from the cached .glb when available, otherwise procedural. */
-export function makeRig(spec: CarSpec, color?: number): VehicleRig {
-  const scene = loaded.get(spec.id);
+/** A rig for `spec`: from the cached .glb (its LOD with `lod`) when available, otherwise procedural. */
+export function makeRig(spec: CarSpec, color?: number, lod = false): VehicleRig {
+  const scene = loadedModel(spec.id, lod);
   if (scene) {
     try {
       const rig = rigFromObject(spec, scene.clone(true), 'glb', color);

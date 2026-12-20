@@ -1,7 +1,8 @@
 // Blender vehicle asset build: hands the metric specs from
 // src/levels/vehicles.ts to scripts/blender/build_vehicles.py, runs Blender
-// headless (it models, applies modifiers and exports Draco .glb files), then
-// checks every file against the loader contract in docs/BLENDER_ASSET_GUIDE.md.
+// headless (it models, applies modifiers and exports Draco .glb files plus a
+// decimated `<id>.lod.glb` for parked / passing cars), then checks every file
+// against the loader contract in docs/BLENDER_ASSET_GUIDE.md.
 //
 //   npm run build:vehicles              # all models
 //   npm run build:vehicles -- sedan     # one model
@@ -53,8 +54,8 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies(
 const REQUIRED = ['body', 'wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR', 'steer_FL', 'steer_FR', 'interior', 'steering_wheel',
   'light_head', 'light_brake', 'light_reverse', 'turn_L', 'turn_R', 'cam_driver', 'cam_mirror_L', 'cam_mirror_R', 'cam_mirror_rear', 'cam_backup'];
 let failed = false;
-for (const id of ids) {
-  const file = resolve(outDir, `${id}.glb`);
+for (const [id, name] of ids.flatMap((id) => [[id, id], [id, `${id}.lod`]] as const)) {
+  const file = resolve(outDir, `${name}.glb`);
   const bytes = statSync(file).size;
   const doc = await io.readBinary(new Uint8Array(readFileSync(file)));
   const root = doc.getRoot();
@@ -79,6 +80,6 @@ for (const id of ids) {
   if (!/blender/i.test(gen)) problems.push(`generator is "${gen}"`);
   if (bytes > LIMIT) problems.push(`${(bytes / 1024).toFixed(0)} KB is over the 500 KB budget`);
   if (problems.length) failed = true;
-  console.log(`${id.padEnd(10)} ${(bytes / 1024).toFixed(0).padStart(4)} KB  ${gen}  ${problems.length ? 'FAIL: ' + problems.join('; ') : 'contract OK'}`);
+  console.log(`${name.padEnd(14)} ${(bytes / 1024).toFixed(0).padStart(4)} KB  ${gen}  ${problems.length ? 'FAIL: ' + problems.join('; ') : 'contract OK'}`);
 }
 if (failed) process.exit(1);

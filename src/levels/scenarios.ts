@@ -5,6 +5,8 @@
 import { aabbOf, circlePoly, orientedRect, type Curb, type Obstacle, type ObstacleKind, type Polygon, type Vec2 } from '../physics/collision';
 import type { Pose } from '../physics/ackermann';
 import { bodyCenterOffset, VEHICLES, type VehicleId, type VehicleSpec } from './vehicles';
+import type { TrafficConfig, TrafficLaneDef, TrafficStyleId } from '../game/traffic';
+import { dressLot, dressStreet, type Dressing } from './dressing';
 
 export type Maneuver = 'parallel' | 'bay-reverse' | 'angled-forward' | 'turnaround-reverse';
 export type Lighting = 'day' | 'overcast' | 'garage' | 'dusk';
@@ -32,6 +34,8 @@ export interface ObstacleDef {
   height: number;
   shape: ObstacleShape;
   color?: number;
+  /** Drawn by the street-prop renderer (hydrants, bins…), not as a generic post. */
+  decor?: boolean;
 }
 
 export interface CurbDef {
@@ -57,7 +61,28 @@ export type Decor =
   | { type: 'arrow'; x: number; z: number; heading: number }
   | { type: 'text'; x: number; z: number; heading: number; text: string }
   /** Visual-only concrete wheel stop; `heading` points from the bay's back line into the bay. */
-  | { type: 'wheelStop'; x: number; z: number; heading: number };
+  | { type: 'wheelStop'; x: number; z: number; heading: number }
+  /** Street furniture and people (src/levels/dressing.ts); `heading` is the way it faces. */
+  | { type: 'prop'; kind: PropKind; x: number; z: number; heading: number; variant: number }
+  /** Striped fabric awning: (x, z) on the storefront under its top edge, `heading` facing the street. */
+  | { type: 'awning'; x: number; z: number; heading: number; width: number; depth: number; variant: number }
+  /** Shop signboard on a facade, `y` = center height. */
+  | { type: 'sign'; x: number; z: number; heading: number; y: number; width: number; height: number; text: SignText }
+  /** Store entrance canopy on columns, (x, z) at the facade. */
+  | { type: 'storeCanopy'; x: number; z: number; heading: number; width: number; depth: number; text: SignText }
+  /** Zebra crossing: stripes `length` long along `heading`, spread over `width` across it. */
+  | { type: 'crosswalk'; x: number; z: number; heading: number; width: number; length: number }
+  /** Painted curb: (x, z) on the curb face, `heading` = its normal toward the road. */
+  | { type: 'curbPaint'; x: number; z: number; heading: number; length: number; color: 'red' | 'yellow' }
+  | { type: 'manhole'; x: number; z: number }
+  | { type: 'leaves'; x: number; z: number; r: number; seed: number };
+
+export type PropKind =
+  | 'table' | 'chair' | 'umbrella' | 'planter' | 'planterRound' | 'bin' | 'hydrant' | 'mailbox' | 'bollard'
+  | 'bench' | 'person' | 'personSeated' | 'crate' | 'cartCorral' | 'cart' | 'lightPole';
+
+export const SIGN_TEXTS = ['CAFE', 'BAKERY', 'BOOKS', 'MARKET', 'FLOWERS', 'PIZZA', 'PHARMACY'] as const;
+export type SignText = (typeof SIGN_TEXTS)[number];
 
 export interface ParkingTarget {
   kind: 'parallel' | 'bay';
@@ -74,13 +99,6 @@ export interface ParkingTarget {
   acceptReverse: boolean;
 }
 
-export interface TrafficLane {
-  from: Vec2;
-  to: Vec2;
-  halfWidth: number;
-  delay: number; // seconds before the NPC shows up
-}
-
 export interface ScenarioLayout {
   start: Pose;
   target: ParkingTarget;
@@ -93,7 +111,8 @@ export interface ScenarioLayout {
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   ceiling?: number;
   lighting: Lighting;
-  traffic?: TrafficLane;
+  /** Ambient moving traffic (src/game/traffic.ts). */
+  traffic?: TrafficConfig;
   /** Demo-planner hints: poses the Auto-Demo passes through, in driving order. */
   waypoints?: { pose: Pose; posTol: number; headingTol: number }[];
 }
@@ -204,6 +223,25 @@ interface StreetOpts {
   meter: boolean;
   lighting: Lighting;
   buildings: number[];
+  /** One entry per travel lane: direction (+1 = +z), seconds between cars, first car, cars already driving. */
+  traffic: { dir: 1 | -1; interval: [number, number]; first: number; prefill?: number[] }[];
+  cruise: number;
+  shops: { near: (SignText | null)[]; far: (SignText | null)[] };
+}
+
+const STREET_MIX: TrafficLaneDef['mix'] = { taxi: 3, sedan: 3, suv: 2, hatch: 1.5, van: 1 };
+const LOT_MIX: TrafficLaneDef['mix'] = { sedan: 3, suv: 3, hatch: 2, taxi: 0.7, van: 0.5 };
+// No delivery vans underground: the box body would not clear the 2.4 m ceiling.
+const GARAGE_MIX: TrafficLaneDef['mix'] = { sedan: 3, suv: 2, hatch: 2, taxi: 0.3 };
+
+function lane(id: string, path: [number, number][], cruise: number, interval: [number, number], first: number, mix: Partial<Record<TrafficStyleId, number>>, extra: Partial<TrafficLaneDef> = {}): TrafficLaneDef {
+  return { id, path: path.map(([x, z]) => ({ x, z })), halfWidth: 1.15, cruise, interval, firstDelay: first, mix, ...extra };
+}
+
+function merge(L: ScenarioLayout, d: Dressing) {
+  L.decor.push(...d.decor);
+  L.obstacles.push(...d.obstacles);
+  L.curbs.push(...d.curbs);
 }
 
 function streetParallel(spec: VehicleSpec, o: StreetOpts): ScenarioLayout {
@@ -229,8 +267,12 @@ function streetParallel(spec: VehicleSpec, o: StreetOpts): ScenarioLayout {
   let z = gap / 2 + 4.65 + rowGap + 2.35;
   for (let i = 0; z < zMax - 5; i++, z += 4.7 + rowGap + i * 0.15) obstacles.push(parkedCar(`fr${i}`, carX + (i % 2) * 0.06, z, 0));
   z = behind - 2.3 - rowGap - 2.35;
+  let driveway: number | undefined;
   for (let i = 0; z > zMin + 5; i++, z -= 4.7 + rowGap + i * 0.2) {
-    if (i === 1) continue; // a driveway-sized hole further back
+    if (i === 1) {
+      driveway = z; // a driveway-sized hole further back (hydrant, red curb)
+      continue;
+    }
     obstacles.push(parkedCar(`br${i}`, carX - (i % 2) * 0.05, z, 0));
   }
 
@@ -261,17 +303,38 @@ function streetParallel(spec: VehicleSpec, o: StreetOpts): ScenarioLayout {
 
   // Buildings behind sidewalks.
   let bz = zMin;
+  const nearShops: [number, number][] = [];
+  const farShops: [number, number][] = [];
+  const shopSpan = (a: number, b: number, out: [number, number][]) => {
+    const s0 = Math.max(a + 0.15, zMin + 0.5);
+    const s1 = Math.min(b - 0.15, zMax - 0.5);
+    if (s1 - s0 > 4) out.push([s0, s1]);
+  };
   o.buildings.forEach((h, i) => {
     const l = 9 + (i % 3) * 2;
     decor.push({ type: 'building', cx: curbX - 3.4 - 5, cz: bz + l / 2, w: 10, l, h, color: [0xc9b8a3, 0x9e8c7a, 0xb7c0c7, 0xd6cdbf, 0x8f9aa3][i % 5] });
     decor.push({ type: 'building', cx: farCurbX + 3.4 + 5, cz: bz + l / 2 + 3, w: 10, l, h: h * 0.8 + 3, color: [0xb9a58f, 0xa3aeb6, 0xcfc3b0][i % 3] });
+    shopSpan(bz, bz + l, nearShops);
+    shopSpan(bz + 3, bz + 3 + l, farShops);
     bz += l + 0.4;
   });
-  if (o.lighting !== 'dusk') for (let tz = -38; tz < 40; tz += 13) decor.push({ type: 'tree', x: curbX - 2.4, z: tz + 4 });
+  const trees: number[] = [];
+  if (o.lighting !== 'dusk') for (let tz = -38; tz < 40; tz += 13) trees.push(tz + 4);
+  for (const tz of trees) decor.push({ type: 'tree', x: curbX - 2.4, z: tz });
 
   const parkedX = curbX + 0.2 + spec.width / 2;
   const laneCenter = o.travelLanes[0] / 2;
   const start = { x: laneCenter + 0.1, z: -17, heading: 0 };
+  const centers: number[] = [];
+  let lx = 0;
+  for (const w of o.travelLanes) {
+    centers.push(lx + w / 2);
+    lx += w;
+  }
+  const lanes = o.traffic.map((t, i) =>
+    lane(`lane${i}`, t.dir === 1 ? [[centers[i], -70], [centers[i], 70]] : [[centers[i], 70], [centers[i], -70]], o.cruise, t.interval, t.first, STREET_MIX, { prefill: t.prefill }),
+  );
+  const keepClear: [number, number] = [-gap / 2 - 6, gap / 2 + 6];
 
   const layout: ScenarioLayout = {
     start,
@@ -283,8 +346,20 @@ function streetParallel(spec: VehicleSpec, o: StreetOpts): ScenarioLayout {
     ground: { minX: curbX - 30, maxX: farCurbX + 30, minZ: zMin - 30, maxZ: zMax + 30, surface: 'asphalt' },
     bounds: { minX: curbX - 1.2, maxX: farCurbX, minZ: -30, maxZ: 26 },
     lighting: o.lighting,
-    traffic: { from: { x: laneCenter, z: zMin }, to: { x: laneCenter, z: zMax }, halfWidth: 1.15, delay: 9 },
+    traffic: { seed: 1, maxCars: 6, lanes },
   };
+  merge(
+    layout,
+    dressStreet({
+      near: { curbX, out: -1, width: 3.4, z0: zMin, z1: zMax, shops: nearShops, trees, lamps: [-20, 16, 34], posts: o.meter ? [gap / 2 - 0.9] : [], keepClear, driveway, names: o.shops.near },
+      far: { curbX: farCurbX, out: 1, width: 3.4, z0: zMin, z1: zMax, shops: farShops, trees: [], lamps: [], posts: [-14, 8, 30], keepClear, names: o.shops.far },
+      roadX0: curbX, roadX1: farCurbX,
+      lanes: o.traffic.map((t, i) => ({ x: centers[i], dir: t.dir })),
+      crossZ: [zMin - 2.5, zMax + 2.5],
+      keepClear,
+      seed: o.buildings.length * 31 + Math.round(o.clearance * 100),
+    }),
+  );
   return o.side === 1 ? layout : mirrorLayout(layout);
 }
 
@@ -313,7 +388,7 @@ function mirrorLayout(L: ScenarioLayout): ScenarioLayout {
     }),
     ground: { ...L.ground, minX: -L.ground.maxX, maxX: -L.ground.minX },
     bounds: { ...L.bounds, minX: -L.bounds.maxX, maxX: -L.bounds.minX },
-    traffic: L.traffic && { ...L.traffic, from: mv(L.traffic.from), to: mv(L.traffic.to) },
+    traffic: L.traffic && { ...L.traffic, lanes: L.traffic.lanes.map((l) => ({ ...l, path: l.path.map(mv) })) },
   };
 }
 
@@ -332,6 +407,8 @@ interface BayOpts {
   lighting: Lighting;
   emptyBays: number[]; // indices (relative to target, besides 0) left empty on the target side
   ceiling: number;
+  trafficInterval: [number, number];
+  trafficFirst: number;
 }
 
 function perpendicularLot(spec: VehicleSpec, o: BayOpts): ScenarioLayout {
@@ -459,7 +536,19 @@ function perpendicularLot(spec: VehicleSpec, o: BayOpts): ScenarioLayout {
 
   const start = { x: 0.2, z: -16, heading: 0 };
   const targetCx = rightX0 - depth / 2;
-  return {
+  // Mall: two-way aisle (keep right), cars leave/arrive along a cross aisle in front of the store.
+  // Garage: one-way, cars drive up the ramp tunnel in the end wall.
+  const off = half - 1.6;
+  const traffic: TrafficConfig = o.garage
+    ? { seed: 1, maxCars: 5, lanes: [lane('aisle', [[0.3, zMin - 28], [0.3, zMax + 8]], 3.6, o.trafficInterval, o.trafficFirst, GARAGE_MIX)] }
+    : {
+        seed: 1, maxCars: 6,
+        lanes: [
+          lane('north', [[-off, zMin - 28], [-off, zMax + 5.5], [-46, zMax + 5.5]], 4.2, o.trafficInterval, o.trafficFirst, LOT_MIX, { radius: 4 }),
+          lane('south', [[46, zMax + 5.5], [off, zMax + 5.5], [off, zMin - 28]], 4.2, [12, 18], 3, LOT_MIX, { radius: 4, prefill: [0.2] }),
+        ],
+      };
+  const layout: ScenarioLayout = {
     start,
     target: { kind: 'bay', cx: targetCx, cz: 0, heading: Math.PI / 2, width: o.bayWidth, length: depth, acceptReverse: false },
     obstacles, curbs, markings, decor,
@@ -467,8 +556,29 @@ function perpendicularLot(spec: VehicleSpec, o: BayOpts): ScenarioLayout {
     bounds: { minX: rightX1 - 0.4, maxX: leftX1 + 0.4, minZ: -24, maxZ: 22 },
     ceiling: o.garage ? o.ceiling : undefined,
     lighting: o.lighting,
-    traffic: { from: { x: o.aisle * 0.18, z: zMin }, to: { x: o.aisle * 0.18, z: zMax - 2 }, halfWidth: 1.1, delay: 12 },
+    traffic,
   };
+  if (!o.garage) {
+    const islandTrees = (from: number) => {
+      const out: number[] = [];
+      for (let z = zMin + 5; z < zMax; z += 10) out.push(z + from);
+      return out;
+    };
+    const lamps: number[] = [];
+    for (let z = zMin + 8; z < zMax; z += 14) lamps.push(z + 2);
+    merge(
+      layout,
+      dressLot({
+        islands: [
+          { x0: rightX1 - 0.35 - 2.2, x1: rightX1 - 0.35, z0: zMin, z1: zMax, trees: islandTrees(0), lamps, poles: false },
+          { x0: leftX1 + 0.35, x1: leftX1 + 0.35 + 2.2, z0: zMin, z1: zMax, trees: islandTrees(5), lamps: [], poles: true },
+        ],
+        store: { faceZ: zMax + 12, x0: -30, x1: 30, name: 'MARKET' },
+        seed: 303,
+      }),
+    );
+  }
+  return layout;
 }
 
 // ---------------------------------------------------------------------------
@@ -537,15 +647,35 @@ function angledLot(spec: VehicleSpec): ScenarioLayout {
   decor.push({ type: 'building', cx: 0, cz: zMax + 20, w: 50, l: 16, h: 7, color: 0xc4cbd2 });
 
   const t = stall(1, 0);
-  return {
+  const layout: ScenarioLayout = {
     start: { x: 0.3, z: -18, heading: 0 },
     target: { kind: 'bay', cx: t.cx, cz: t.cz, heading: -Math.PI / 4, width: stallW, length: depth, acceptReverse: false },
     obstacles, curbs, markings, decor,
     ground: { minX: backR - 40, maxX: backL + 40, minZ: zMin - 30, maxZ: zMax + 40, surface: 'asphalt' },
     bounds: { minX: -aisleHalf - 6.2, maxX: aisleHalf + 0.2, minZ: -26, maxZ: 20 },
     lighting: 'overcast',
-    traffic: { from: { x: 0.2, z: zMin }, to: { x: 0.2, z: zMax }, halfWidth: 1.05, delay: 11 },
+    traffic: {
+      seed: 1, maxCars: 5,
+      lanes: [lane('aisle', [[0.2, zMin - 28], [0.2, zMax + 5.5], [-46, zMax + 5.5]], 4.2, [12, 18], 9, LOT_MIX, { radius: 3.5, halfWidth: 1.05, prefill: [0.85] })],
+    },
   };
+  const trees = (z0: number) => {
+    const out: number[] = [];
+    for (let z = zMin + 4; z < zMax; z += 9) out.push(z + z0);
+    return out;
+  };
+  merge(
+    layout,
+    dressLot({
+      islands: [
+        { x0: backR - 2, x1: backR, z0: zMin, z1: zMax, trees: trees(0), lamps: [], poles: true },
+        { x0: backL, x1: backL + 2, z0: zMin, z1: zMax, trees: trees(4).filter((z) => z < zMax), lamps: [], poles: true },
+      ],
+      store: { faceZ: zMax + 12, x0: -25, x1: 25, name: 'PHARMACY' },
+      seed: 505,
+    }),
+  );
+  return layout;
 }
 
 // ---------------------------------------------------------------------------
@@ -608,6 +738,9 @@ export const SCENARIOS: ScenarioDef[] = [
     build: (spec) => streetParallel(spec, {
       clearance: 1.8, side: 1, parkingLane: 2.2, travelLanes: [3.5, 3.5], farSide: 'curb', luxuryBehind: false, meter: false,
       lighting: 'day', buildings: [6, 7, 5, 8, 6, 7, 6, 5, 7],
+      // Calm: a car every 10–14 s in the opposite lane, rarely one behind you.
+      traffic: [{ dir: 1, interval: [30, 42], first: 18 }, { dir: -1, interval: [10, 14], first: 2, prefill: [0.2, 0.85] }], cruise: 8,
+      shops: { near: ['BAKERY', 'CAFE', 'BOOKS', 'FLOWERS', 'MARKET', 'CAFE', 'PHARMACY', 'BOOKS', 'BAKERY'], far: ['MARKET', 'PIZZA', 'BOOKS', 'BAKERY', 'FLOWERS', 'CAFE', 'MARKET', 'PHARMACY', 'PIZZA'] },
     }),
   },
   {
@@ -616,6 +749,8 @@ export const SCENARIOS: ScenarioDef[] = [
     build: (spec) => streetParallel(spec, {
       clearance: 0.95, side: 1, parkingLane: 2.1, travelLanes: [3.1], farSide: 'curb', luxuryBehind: true, meter: true,
       lighting: 'overcast', buildings: [18, 24, 15, 30, 21, 26, 17, 22, 19],
+      traffic: [{ dir: 1, interval: [18, 26], first: 13, prefill: [0.8] }], cruise: 7,
+      shops: { near: ['PHARMACY', 'CAFE', 'BOOKS', 'MARKET', 'PIZZA', 'BAKERY', 'FLOWERS', 'CAFE', 'BOOKS'], far: ['BAKERY', 'MARKET', 'CAFE', 'BOOKS', 'PHARMACY', 'FLOWERS', 'PIZZA', 'MARKET', 'CAFE'] },
     }),
   },
   {
@@ -623,13 +758,13 @@ export const SCENARIOS: ScenarioDef[] = [
     vehicle: 'suv', maneuver: 'bay-reverse', parTime: 45,
     build: (spec) => perpendicularLot(spec, {
       aisle: 6.0, bayWidth: 2.5, bayDepth: 5.0, garage: false, pillars: false, pillarSetback: 0, luxuryNeighbor: false,
-      lighting: 'day', emptyBays: [-4, 3], ceiling: 0,
+      lighting: 'day', emptyBays: [-4, 3], ceiling: 0, trafficInterval: [16, 24], trafficFirst: 10,
     }),
   },
   {
     id: 'pillar-trap', index: 4, name: 'Underground Pillar Trap', tagline: '2.4 m bay flanked by concrete pillars, 5.5 m aisle, dim lights.',
     vehicle: 'sedan', maneuver: 'bay-reverse', parTime: 60,
-    build: (spec) => perpendicularLot(spec, garageOpts({ aisle: 5.5, bayWidth: 2.4, bayDepth: 5.0, pillarSetback: 0.95, luxuryNeighbor: false, emptyBays: [5] })),
+    build: (spec) => perpendicularLot(spec, garageOpts({ aisle: 5.5, bayWidth: 2.4, bayDepth: 5.0, pillarSetback: 0.95, luxuryNeighbor: false, emptyBays: [5], trafficInterval: [20, 30], trafficFirst: 12 })),
   },
   {
     id: 'angled-lot', index: 5, name: '45° Angled One-Way Lot', tagline: 'Herringbone stalls — nose in, one-way aisle.',
@@ -642,6 +777,9 @@ export const SCENARIOS: ScenarioDef[] = [
     build: (spec) => streetParallel(spec, {
       clearance: 1.4, side: -1, parkingLane: 2.2, travelLanes: [3.4], farSide: 'parking', luxuryBehind: false, meter: false,
       lighting: 'day', buildings: [12, 9, 14, 10, 12, 11, 13, 9, 10],
+      // Livelier: a car every 11–16 s, right behind you in the only lane.
+      traffic: [{ dir: 1, interval: [11, 16], first: 9, prefill: [0.72, 0.93] }], cruise: 7.5,
+      shops: { near: ['CAFE', 'MARKET', 'BOOKS', 'BAKERY', 'CAFE', 'FLOWERS', 'PIZZA', 'PHARMACY', 'BOOKS'], far: ['BOOKS', 'BAKERY', 'PIZZA', 'MARKET', 'CAFE', 'FLOWERS', 'PHARMACY', 'BAKERY', 'MARKET'] },
     }),
   },
   {
@@ -652,11 +790,11 @@ export const SCENARIOS: ScenarioDef[] = [
   {
     id: 'boss-pickup', index: 8, name: 'BOSS — Pickup Pillar Garage', tagline: 'Full-size pickup, 2.7 m bay between pillars. Good luck.',
     vehicle: 'pickup', maneuver: 'bay-reverse', parTime: 90,
-    build: (spec) => perpendicularLot(spec, garageOpts({ aisle: 6.6, bayWidth: 2.7, bayDepth: 6.2, pillarSetback: 1.0, luxuryNeighbor: true, emptyBays: [] })),
+    build: (spec) => perpendicularLot(spec, garageOpts({ aisle: 6.6, bayWidth: 2.7, bayDepth: 6.2, pillarSetback: 1.0, luxuryNeighbor: true, emptyBays: [], trafficInterval: [14, 20], trafficFirst: 9 })),
   },
 ];
 
-function garageOpts(o: Pick<BayOpts, 'aisle' | 'bayWidth' | 'bayDepth' | 'pillarSetback' | 'luxuryNeighbor' | 'emptyBays'>): BayOpts {
+function garageOpts(o: Pick<BayOpts, 'aisle' | 'bayWidth' | 'bayDepth' | 'pillarSetback' | 'luxuryNeighbor' | 'emptyBays' | 'trafficInterval' | 'trafficFirst'>): BayOpts {
   return { ...o, garage: true, pillars: true, lighting: 'garage', ceiling: GARAGE_CEILING };
 }
 
@@ -676,5 +814,6 @@ export function buildScenario(def: ScenarioDef, vehicleId?: VehicleId): BuiltSce
   paletteIdx = def.index * 3;
   const spec = VEHICLES[vehicleId ?? def.vehicle];
   const layout = def.build(spec);
+  if (layout.traffic) layout.traffic = { ...layout.traffic, seed: def.index * 7919 + 13 };
   return { def, spec, layout, obstacles: layout.obstacles.map(obstacleFromDef), curbs: layout.curbs.map(curbFromDef) };
 }

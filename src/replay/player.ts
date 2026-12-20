@@ -6,7 +6,7 @@
 
 import { wrapAngle } from '../physics/ackermann';
 import type { Simulation } from '../game/simulation';
-import { F, gearAt, STRIDE, type Replay, type ReplayEvent } from './recorder';
+import { F, gearAt, STRIDE, trafficAt, type Replay, type ReplayEvent } from './recorder';
 
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 /** Contact markers stay on screen this long after the hit (matches live driving). */
@@ -113,14 +113,7 @@ export class ReplayPlayer {
     sim.input = { throttle: L(F.throttle), brake: L(F.brake), steer: { mode: 'rate', value: 0 } };
     sim.time = this.replay.t0 + this.t;
 
-    const npc = sim.traffic;
-    if (npc) {
-      const st = f[near + F.npcState];
-      npc.active = st === 1;
-      npc.gone = st === 2;
-      npc.s = L(F.npcS);
-      npc.v = L(F.npcV);
-    }
+    sim.traffic?.setPuppet(trafficAt(this.replay, i, j, k));
     sim.markers = this.replay.markers.filter((m) => m.t <= sim.time && sim.time - m.t < MARKER_SECONDS);
     sim.refreshPdc();
 

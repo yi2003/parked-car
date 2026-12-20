@@ -1,6 +1,7 @@
 // Attempt recorder: one keyframe per fixed physics step (60 Hz) into a
-// preallocated Float64Array, plus timeline events (contacts, horn, headlight
-// flashes) and the contact markers they left. Writing a frame is ~20 stores,
+// preallocated Float64Array, every traffic car's pose and lights into a
+// parallel Float32Array (fixed slots), plus timeline events (contacts, horns)
+// and the contact markers they left. Writing a frame is ~20 stores,
 // so recording costs nothing measurable. The buffer is capped at
 // MAX_REPLAY_SECONDS: when full, the oldest quarter is dropped and the
 // timeline rebased, so an idle car never grows memory.
@@ -8,6 +9,7 @@
 import { GEARS, type Gear } from '../physics/ackermann';
 import type { Vec2 } from '../physics/collision';
 import type { ContactMarker, SimEvent, Simulation } from '../game/simulation';
+import { STYLE_IDS, TRAFFIC_SLOTS, type TrafficSnapshot } from '../game/traffic';
 import type { VehicleId } from '../levels/vehicles';
 
 export const MAX_REPLAY_SECONDS = 180;
@@ -32,15 +34,18 @@ export const F = {
   brakeLight: 14,
   throttle: 15,
   brake: 16,
-  npcS: 17,
-  npcV: 18,
-  npcState: 19, // 0 waiting to spawn, 1 driving, 2 gone
-  bill: 20,
-  shifts: 21,
+  bill: 17,
+  shifts: 18,
 } as const;
-export const STRIDE = 22;
+export const STRIDE = 19;
 
-export type ReplayEventKind = 'hard' | 'curb' | 'curb-soft' | 'horn' | 'flash';
+/** Per traffic slot, inside the traffic buffer (uid 0 = empty slot). */
+export const TF = { uid: 0, style: 1, color: 2, x: 3, z: 4, heading: 5, v: 6, steer: 7, lights: 8 } as const;
+export const TSTRIDE = 9;
+/** Traffic floats per frame. */
+export const TFRAME = TRAFFIC_SLOTS * TSTRIDE;
+
+export type ReplayEventKind = 'hard' | 'curb' | 'curb-soft' | 'horn';
 
 export interface ReplayEvent {
   /** Seconds from the start of the replay. */
@@ -52,6 +57,7 @@ export interface ReplayEvent {
   normal?: Vec2;
   speedKmh?: number;
   long?: boolean;
+  at?: Vec2;
 }
 
 export type ReplayOutcome = 'pass' | 'fail' | 'incomplete';
@@ -60,8 +66,11 @@ export interface Replay {
   scenarioId: string;
   vehicleId: VehicleId;
   mode: 'learn' | 'challenge';
-  traffic: boolean;
+  /** Traffic was switched on when the attempt started. */
+  trafficOn: boolean;
   frames: Float64Array;
+  /** Traffic slots per frame (TFRAME floats each). */
+  traffic: Float32Array;
   count: number;
   duration: number;
   /** Simulation clock at replay t = 0 (contact markers keep sim time). */
@@ -76,11 +85,12 @@ export interface ReplayMeta {
   scenarioId: string;
   vehicleId: VehicleId;
   mode: 'learn' | 'challenge';
-  traffic: boolean;
+  trafficOn: boolean;
 }
 
 export class ReplayRecorder {
   private buf = new Float64Array(MAX_FRAMES * STRIDE);
+  private tbuf = new Float32Array(MAX_FRAMES * TFRAME);
   private n = 0;
   private t0 = 0;
   private events: ReplayEvent[] = [];
@@ -121,11 +131,22 @@ export class ReplayRecorder {
     b[o + F.brakeLight] = brakeLight ? 1 : 0;
     b[o + F.throttle] = sim.input.throttle;
     b[o + F.brake] = sim.input.brake;
-    const npc = sim.traffic;
-    b[o + F.npcS] = npc?.s ?? 0;
-    b[o + F.npcV] = npc?.v ?? 0;
-    b[o + F.npcState] = !npc || (!npc.active && !npc.gone) ? 0 : npc.gone ? 2 : 1;
     b[o + F.bill] = sim.bill;
+    const to = this.n * TFRAME;
+    this.tbuf.fill(0, to, to + TFRAME);
+    for (const c of sim.traffic?.cars ?? []) {
+      const q = to + c.slot * TSTRIDE;
+      const tb = this.tbuf;
+      tb[q + TF.uid] = c.uid;
+      tb[q + TF.style] = STYLE_IDS.indexOf(c.style);
+      tb[q + TF.color] = c.color;
+      tb[q + TF.x] = c.x;
+      tb[q + TF.z] = c.z;
+      tb[q + TF.heading] = c.heading;
+      tb[q + TF.v] = c.v;
+      tb[q + TF.steer] = c.steer;
+      tb[q + TF.lights] = (c.brake ? 1 : 0) | (c.flash ? 2 : 0);
+    }
     b[o + F.shifts] = sim.shifts;
     this.n++;
 
@@ -144,9 +165,7 @@ export class ReplayRecorder {
       case 'curb':
         return { t, kind: e.soft ? 'curb-soft' : 'curb', label: e.soft ? 'Tire touched the curb' : 'Curb rash', cost: e.soft ? 0 : 180, point: e.point, speedKmh: e.speedKmh };
       case 'horn':
-        return { t, kind: 'horn', label: 'Horn', cost: 0, long: e.long };
-      case 'flash':
-        return { t, kind: 'flash', label: 'Headlight flash', cost: 0 };
+        return { t, kind: 'horn', label: 'Horn', cost: 0, long: e.long, at: e.at };
       default:
         return null; // gear changes are read from the frames themselves
     }
@@ -157,6 +176,7 @@ export class ReplayRecorder {
     const k = MAX_FRAMES / 4;
     const cut = this.buf[k * STRIDE + F.t];
     this.buf.copyWithin(0, k * STRIDE, this.n * STRIDE);
+    this.tbuf.copyWithin(0, k * TFRAME, this.n * TFRAME);
     this.n -= k;
     for (let i = 0; i < this.n; i++) this.buf[i * STRIDE + F.t] -= cut;
     this.t0 += cut;
@@ -170,6 +190,7 @@ export class ReplayRecorder {
     return {
       ...this.meta,
       frames: this.buf.slice(0, this.n * STRIDE),
+      traffic: this.tbuf.slice(0, this.n * TFRAME),
       count: this.n,
       duration: this.duration,
       t0: this.t0,
@@ -182,3 +203,33 @@ export class ReplayRecorder {
 }
 
 export const gearAt = (frames: Float64Array, i: number): Gear => GEARS[frames[i * STRIDE + F.gear]] ?? 'D';
+
+/** Traffic cars at frame `i`, interpolated toward frame `j` by `k` where the same car is in both. */
+export function trafficAt(r: Pick<Replay, 'traffic'>, i: number, j: number, k: number): (TrafficSnapshot & { slot: number })[] {
+  const out: (TrafficSnapshot & { slot: number })[] = [];
+  const t = r.traffic;
+  for (let slot = 0; slot < TRAFFIC_SLOTS; slot++) {
+    const a = i * TFRAME + slot * TSTRIDE;
+    const b = j * TFRAME + slot * TSTRIDE;
+    const uid = t[a + TF.uid];
+    if (!uid) continue;
+    const same = t[b + TF.uid] === uid;
+    const L = (f: number) => (same ? t[a + f] + (t[b + f] - t[a + f]) * k : t[a + f]);
+    const dh = same ? Math.atan2(Math.sin(t[b + TF.heading] - t[a + TF.heading]), Math.cos(t[b + TF.heading] - t[a + TF.heading])) : 0;
+    const lights = t[(same && k >= 0.5 ? b : a) + TF.lights];
+    out.push({
+      slot,
+      uid,
+      style: STYLE_IDS[t[a + TF.style]] ?? 'sedan',
+      color: t[a + TF.color],
+      x: L(TF.x),
+      z: L(TF.z),
+      heading: t[a + TF.heading] + dh * k,
+      v: L(TF.v),
+      steer: L(TF.steer),
+      brake: (lights & 1) === 1,
+      flash: (lights & 2) === 2,
+    });
+  }
+  return out;
+}

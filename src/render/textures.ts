@@ -392,3 +392,111 @@ export function storefrontTexture(tint: number) {
 export function roofTexture() {
   return canvasTexture('roof', 256, 256, (g) => noise(g, 256, 256, [92, 92, 90], 30, 8000, 1.8, 29));
 }
+
+// ---------------------------------------------------------------------------
+// Street props
+// ---------------------------------------------------------------------------
+
+/** Awning / umbrella fabric: three stripe patterns stacked in bands (v), repeating along u (two stripes per unit). */
+export const STRIPE_BANDS = 3;
+export const stripeBandV = (variant: number) => 1 - ((variant % STRIPE_BANDS) + 0.5) / STRIPE_BANDS;
+
+export function stripeAtlasTexture() {
+  const t = canvasTexture('stripes', 64, 96, (g) => {
+    const pairs: [string, string][] = [
+      ['#b3261e', '#f4efe6'], // red / white
+      ['#2e6b3a', '#f1efe4'], // green / white
+      ['#1f2f57', '#efe6cf'], // navy / cream
+    ];
+    pairs.forEach(([a, b], i) => {
+      g.fillStyle = a;
+      g.fillRect(0, i * 32, 32, 32);
+      g.fillStyle = b;
+      g.fillRect(32, i * 32, 32, 32);
+    });
+  });
+  t.wrapT = THREE.ClampToEdgeWrapping;
+  t.magFilter = THREE.NearestFilter;
+  return t;
+}
+
+/** Text rows of the sign atlas: shop names, then the taxi roof sign and the delivery van livery. */
+export const SIGN_ROWS = ['CAFE', 'BAKERY', 'BOOKS', 'MARKET', 'FLOWERS', 'PIZZA', 'PHARMACY', 'TAXI', 'PARCELS'] as const;
+export const SIGN_ROW_ASPECT = 8;
+const SIGN_STYLE: Record<(typeof SIGN_ROWS)[number], [string, string, string]> = {
+  // background, text, font
+  CAFE: ['#24402f', '#f3e7c9', 'italic 700 92px Georgia, serif'],
+  BAKERY: ['#efe1c4', '#6b3b1f', '700 88px Georgia, serif'],
+  BOOKS: ['#1d2b4f', '#e9c46a', '700 86px Georgia, serif'],
+  MARKET: ['#a82a22', '#ffffff', '800 90px system-ui, sans-serif'],
+  FLOWERS: ['#f4dbe3', '#8e2a5a', 'italic 700 86px Georgia, serif'],
+  PIZZA: ['#1b1b1b', '#ff9f1c', '800 92px system-ui, sans-serif'],
+  PHARMACY: ['#f2f5f3', '#1e8449', '800 84px system-ui, sans-serif'],
+  TAXI: ['#f2c200', '#111111', '900 100px system-ui, sans-serif'],
+  PARCELS: ['#f2f2ee', '#1f4e9c', '800 92px system-ui, sans-serif'],
+};
+
+/** One 1024 × 128 row per sign; text sits in the middle so narrower signs can crop the row. */
+export function signAtlasTexture() {
+  const t = canvasTexture(
+    'sign-atlas',
+    1024,
+    128 * SIGN_ROWS.length,
+    (g) => {
+      SIGN_ROWS.forEach((name, i) => {
+        const [bg, fg, font] = SIGN_STYLE[name];
+        const y = i * 128;
+        g.fillStyle = bg;
+        g.fillRect(0, y, 1024, 128);
+        g.fillStyle = fg;
+        g.font = font;
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        const max = name === 'TAXI' ? 330 : 560;
+        const w = g.measureText(name).width;
+        g.save();
+        g.translate(512, y + 68);
+        if (w > max) g.scale(max / w, 1);
+        g.fillText(name, 0, 0);
+        g.restore();
+        // A thin inner border.
+        g.strokeStyle = fg;
+        g.globalAlpha = 0.35;
+        g.lineWidth = 4;
+        g.strokeRect(232, y + 12, 560, 104);
+        g.globalAlpha = 1;
+      });
+    },
+    false,
+  );
+  return t;
+}
+
+/** UV rectangle of a sign row cropped to the sign's aspect ratio. */
+export function signUv(text: (typeof SIGN_ROWS)[number], aspect: number): [number, number, number, number] {
+  const i = SIGN_ROWS.indexOf(text);
+  const half = Math.min(0.5, aspect / SIGN_ROW_ASPECT / 2);
+  const v0 = 1 - (i + 1) / SIGN_ROWS.length;
+  const v1 = 1 - i / SIGN_ROWS.length;
+  const pad = 0.5 / (128 * SIGN_ROWS.length);
+  return [0.5 - half, v0 + pad, 0.5 + half, v1 - pad];
+}
+
+/** Emission for storefronts: warm lit shop windows, everything else black (matches storefrontTexture). */
+export function storefrontGlowTexture() {
+  return canvasTexture('store-glow', 512, 256, (g) => {
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, 512, 256);
+    const grd = g.createLinearGradient(0, 64, 0, 236);
+    grd.addColorStop(0, 'rgba(255,214,160,0.35)');
+    grd.addColorStop(0.5, 'rgba(255,200,140,0.75)');
+    grd.addColorStop(1, 'rgba(255,190,120,0.9)');
+    g.fillStyle = grd;
+    g.fillRect(16, 64, 480, 172);
+    g.fillStyle = '#000';
+    for (const x of [16, 136, 256, 376, 492]) g.fillRect(x - 4, 64, 8, 172);
+    g.fillRect(220, 100, 72, 136);
+    g.fillStyle = 'rgba(255,220,170,0.5)';
+    g.fillRect(228, 108, 56, 90);
+  });
+}

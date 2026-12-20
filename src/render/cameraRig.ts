@@ -25,21 +25,28 @@ const MIRROR_W = 256;
 const MIRROR_H = 160;
 const MIRROR_HZ = 30;
 
-/** Screen layout of mirror / backup insets (shared by WebGL compositing and the React frames). */
-export function insetLayout(width: number, height: number, mode: CameraMode, backup: boolean): InsetRect[] {
+/**
+ * Screen layout of mirror / backup insets (shared by WebGL compositing and the React frames).
+ * `compact` is the mobile HUD: everything stays in a band under the top strip so the lower
+ * corners are free for the thumbsticks.
+ */
+export function insetLayout(width: number, height: number, mode: CameraMode, backup: boolean, compact = width < 720): InsetRect[] {
   const out: InsetRect[] = [];
-  const mobile = width < 720;
-  const top = mobile ? 108 : 64;
+  const mobile = compact;
+  const portrait = height > width;
+  // portrait: under the strip and the status line; narrow desktop: under the two-row top bar (styles.css).
+  const top = compact ? (portrait ? 164 : 64) : width <= 1080 ? 102 : 64;
   if (mode === 'cockpit') {
-    const mw = mobile ? Math.min(118, (width - 40) / 3) : Math.min(256, Math.max(170, width * 0.17));
+    const mw = mobile ? Math.min(portrait ? 118 : 150, (width - 40) / 3, (height * 0.26 * MIRROR_W) / MIRROR_H) : Math.min(256, Math.max(170, width * 0.17));
     const mh = (mw * MIRROR_H) / MIRROR_W;
     const rw = mobile ? mw : mw * 1.2;
     const rh = (rw * MIRROR_H) / MIRROR_W;
     if (mobile) {
-      const gap = (width - mw * 2 - rw) / 4;
-      out.push({ id: 'mirrorL', x: gap, y: top, w: mw, h: mh, label: 'L' });
-      out.push({ id: 'mirrorRear', x: gap * 2 + mw, y: top, w: rw, h: rh, label: 'REAR' });
-      out.push({ id: 'mirrorR', x: gap * 3 + mw + rw, y: top, w: mw, h: mh, label: 'R' });
+      const x0 = portrait ? 0 : 84; // landscape keeps the top-left corner for the PDC
+      const gap = (width - x0 - mw * 2 - rw) / 4;
+      out.push({ id: 'mirrorL', x: x0 + gap, y: top, w: mw, h: mh, label: 'L' });
+      out.push({ id: 'mirrorRear', x: x0 + gap * 2 + mw, y: top, w: rw, h: rh, label: 'REAR' });
+      out.push({ id: 'mirrorR', x: x0 + gap * 3 + mw + rw, y: top, w: mw, h: mh, label: 'R' });
     } else {
       out.push({ id: 'mirrorRear', x: (width - rw) / 2, y: top, w: rw, h: rh, label: 'REAR' });
       // Side mirrors sit low in the corners, clear of the HUD panels and the windshield.
@@ -49,13 +56,16 @@ export function insetLayout(width: number, height: number, mode: CameraMode, bac
     }
   }
   if (backup) {
-    const bw = mobile ? Math.min(220, width * 0.56) : Math.min(380, Math.max(240, width * 0.24));
+    const bw = mobile ? Math.min(220, width * (portrait ? 0.56 : 0.28), height * 0.36 * 1.6) : Math.min(380, Math.max(240, width * 0.24));
     const bh = (bw * 200) / 320;
     if (mode === 'cockpit') {
-      const y = mobile ? top + 90 : height * 0.44 + 10;
+      const rearH = out.find((r) => r.id === 'mirrorRear')?.h ?? 0;
+      const y = mobile ? top + rearH + 10 : height * 0.44 + 10;
       out.push({ id: 'backup', x: (width - bw) / 2, y: mobile ? y : Math.min(y, height - bh - 150), w: bw, h: bh, label: 'BACKUP' });
     } else {
-      out.push({ id: 'backup', x: width - bw - 16, y: top + (mobile ? 0 : 4), w: bw, h: bh, label: 'BACKUP' });
+      // Mobile landscape: centred, clear of the drive stick in the bottom-right corner.
+      const x = mobile && !portrait ? (width - bw) / 2 : width - bw - (mobile ? 10 : 16);
+      out.push({ id: 'backup', x, y: top + (mobile ? 0 : 4), w: bw, h: bh, label: 'BACKUP' });
     }
   }
   return out;
@@ -84,8 +94,16 @@ export class CameraRig {
   ceiling: number | undefined;
   backupEnabled = false;
   insets: InsetRect[] = [];
+  /** Set by the UI when the mobile HUD is showing (null: decide by width). */
+  compact: boolean | null = null;
   /** Mouse / finger drag look-around for the chase and driver views (radians; +yaw = right, +pitch = up). */
   private look = { yaw: 0, pitch: 0, idle: 0, drag: null as null | { id: number; x: number; y: number } };
+
+  /** Volumes the chase camera rises above instead of entering (awnings, umbrellas, tree crowns…). */
+  keepOut: THREE.Box3[] = [];
+  /** Side (+1 = the car's left) the orbit view opens on. */
+  orbitSide = 1;
+  private chaseLift = 0;
 
   constructor(private canvas: HTMLCanvasElement) {
     this.top = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
@@ -112,11 +130,15 @@ export class CameraRig {
       c.layers.enable(LAYER_OVERLAY);
     }
 
-    const mk = (id: InsetRect['id'], anchor: string, fov: number, w: number, h: number) => {
+    // Touch devices get smaller, non-multisampled mirror targets (they are drawn at ~120 px wide).
+    const touch = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+    const mk = (id: InsetRect['id'], anchor: string, fov: number, w0: number, h0: number) => {
+      const w = Math.round(w0 * (touch ? 0.75 : 1));
+      const h = Math.round(h0 * (touch ? 0.75 : 1));
       const cam = new THREE.PerspectiveCamera(fov, w / h, 0.05, 120);
       cam.layers.enable(LAYER_CEILING);
       if (id === 'backup') cam.layers.enable(LAYER_BACKUP);
-      const rt = new THREE.WebGLRenderTarget(w, h, { samples: 2 });
+      const rt = new THREE.WebGLRenderTarget(w, h, { samples: touch ? 0 : 2 });
       rt.texture.colorSpace = THREE.SRGBColorSpace;
       return { id, cam, rt, anchor };
     };
@@ -174,7 +196,7 @@ export class CameraRig {
       const t = new THREE.Vector3();
       rig.pivot.getWorldPosition(t);
       this.orbit.target.copy(t);
-      this.orbitCam.position.copy(t).add(new THREE.Vector3(5, 4, -6).applyAxisAngle(new THREE.Vector3(0, 1, 0), rig.root.rotation.y));
+      this.orbitCam.position.copy(t).add(new THREE.Vector3(5 * this.orbitSide, 4, -6).applyAxisAngle(new THREE.Vector3(0, 1, 0), rig.root.rotation.y));
       if (this.ceiling) this.orbitCam.position.y = Math.min(this.orbitCam.position.y, this.ceiling + 8);
       this.orbit.update();
     }
@@ -255,6 +277,14 @@ export class CameraRig {
       const up = new THREE.Vector3(0, 1, 0);
       const p = this.chasePos.clone().sub(center).applyAxisAngle(up, -this.look.yaw).add(center);
       p.y = THREE.MathUtils.clamp(p.y - this.look.pitch * 5, 0.7, this.ceiling ? this.ceiling - 0.35 : 14);
+      // Never inside an awning, umbrella or tree crown: ease up over it.
+      let lift = 0;
+      for (const b of this.keepOut) {
+        if (p.x < b.min.x - 0.3 || p.x > b.max.x + 0.3 || p.z < b.min.z - 0.3 || p.z > b.max.z + 0.3) continue;
+        if (p.y > b.min.y - 0.3 && p.y < b.max.y + 0.3) lift = Math.max(lift, b.max.y + 0.35 - p.y);
+      }
+      this.chaseLift += (lift - this.chaseLift) * (1 - Math.exp(-dt * 6));
+      p.y += Math.max(this.chaseLift, lift * 0.85);
       this.chase.position.copy(p);
       this.chase.lookAt(this.chaseLook.clone().sub(center).applyAxisAngle(up, -this.look.yaw).add(center));
     } else if (this.mode === 'cockpit') {
@@ -291,7 +321,7 @@ export class CameraRig {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, rig: VehicleRig, time: number) {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    this.insets = insetLayout(w, h, this.mode, this.backupEnabled);
+    this.insets = insetLayout(w, h, this.mode, this.backupEnabled, this.compact ?? undefined);
     const want = new Set(this.insets.map((r) => r.id));
     const mirrorsDue = time - this.lastMirror >= 1 / MIRROR_HZ - 1e-4;
     const backupDue = time - this.lastBackup >= 1 / MIRROR_HZ - 1e-4;

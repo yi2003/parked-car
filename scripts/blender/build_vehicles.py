@@ -4,17 +4,21 @@ Builds every vehicle from the metric specs in src/levels/vehicles.ts (passed in
 as JSON by scripts/build-vehicles.ts) with real Blender modelling operations
 and exports one Draco-compressed .glb per car:
 
-  * lower body   a closed lofted shell (superellipse sections, plan-view
-                 superellipse nose/tail, monotone crown line, tumblehome).
+  * lower body   a closed lofted shell of designed sections (flat floor,
+                 tuck-under, character line, tumblehome, tight shoulder,
+                 crowned deck) with wheel-arch haunches and a plan-view
+                 superellipse nose/tail.
                  Exact Boolean modifiers cut the cabin opening (whose walls
                  become the floor and door cards), wheel tubs and the wheel
                  arches (whose walls become the well liners); a Solidify
                  modifier then gives every panel a real thickness, painted
                  edges and an interior face.
   * greenhouse   lofted window frame, solidified, with separate glass panes.
-  * details      lamps, grille, bars, plates, seams and handles are thin slabs
-                 that follow the body surface; the plate text is real
-                 extruded Blender font geometry.
+  * details      lamp units (reflector housing, light guides, projectors and a
+                 clear domed cover, wrapping round the corners), a recessed
+                 slatted grille, plates, seams and handles are slabs that
+                 follow the body surface; the plate text is real extruded
+                 Blender font geometry.
   * wheels       lathed tyre with shoulders and tread grooves, rim with
                  Boolean-cut spoke windows and bevels; one mesh shared by
                  all four wheels in the file.
@@ -30,6 +34,7 @@ Usage (normally via `npm run build:vehicles`):
       --specs specs.json --out public/models/vehicles [hatchback sedan ...]
 """
 
+import bisect
 import json
 import math
 import os
@@ -118,43 +123,43 @@ def design_for(s):
     sid = s['id']
     if sid == 'hatchback':
         return dict(
-            sill=0.19, bottomFront=0.29, bottomRear=0.37, pFront=7, pRear=12, section=6.5, tumble=0.07,
-            top=[(r, 0.84), (r + 0.06, 0.97), (r + 0.22, 1.0), (L * 0.45, 0.96), (L * 0.74, 0.92), (L + 0.25, 0.85), (f - 0.2, 0.78), (f, 0.65)],
-            gh=dict(wsBase=L * 0.74, roofFront=L * 0.39, roofRear=-0.4, rearBase=-0.73, inset=0.88, topInset=0.14),
+            sill=0.19, bottomFront=0.29, bottomRear=0.37, pFront=7, pRear=12, tumble=0.035, crown=0.05, shoulderR=0.045, charY=0.6, tuck=0.08, haunch=0.04, bumperTrim=0.1,
+            top=[(r, 0.88), (r + 0.05, 0.97), (r + 0.22, 1.0), (L * 0.45, 0.97), (L * 0.74, 0.93), (L + 0.25, 0.87), (f - 0.16, 0.81), (f, 0.71)],
+            gh=dict(wsBase=L * 0.74, roofFront=L * 0.39, roofRear=-0.4, rearBase=-0.73, inset=0.985, topInset=0.14),
             hatch=True, doors=4, cladding=False, roofRails=False, bed=None, spokes=6, rimScale=0.64,
-            nose=dict(head=(0.8, 0.075), grille=(0.36, 0.6, 0.3), intake=(0.06, 0.26, 0.55), plate=0.26),
-            tail=dict(y=0.92, h=0.13, vertical=False, plate=0.62, bar=False))
+            nose=dict(head=(0.63, 0.1), grille=(0.39, 0.58, 0.32), intake=(0.06, 0.26, 0.55), plate=0.26, wrap=0.1),
+            tail=dict(wrap=0.09, y=0.92, h=0.16, vertical=False, plate=0.62, bar=False))
     if sid == 'suv':
         return dict(
-            sill=0.27, bottomFront=0.4, bottomRear=0.45, pFront=8, pRear=12, section=7, tumble=0.06,
-            top=[(r, 0.98), (r + 0.07, 1.1), (r + 0.25, 1.12), (L * 0.45, 1.1), (L * 0.75, 1.06), (L + 0.25, 1.0), (f - 0.22, 0.94), (f, 0.8)],
-            gh=dict(wsBase=L * 0.75, roofFront=L * 0.44, roofRear=-0.55, rearBase=-0.88, inset=0.88, topInset=0.13),
+            sill=0.27, bottomFront=0.42, bottomRear=0.45, pFront=10, pRear=14, tumble=0.03, crown=0.045, shoulderR=0.05, charY=0.55, tuck=0.07, haunch=0.045, bumperTrim=0.16,
+            top=[(r, 1.04), (r + 0.05, 1.11), (r + 0.25, 1.13), (L * 0.45, 1.11), (L * 0.75, 1.09), (L + 0.25, 1.07), (f - 0.14, 1.03), (f, 0.93)],
+            gh=dict(wsBase=L * 0.75, roofFront=L * 0.44, roofRear=-0.55, rearBase=-0.88, inset=0.985, topInset=0.13),
             hatch=True, doors=4, cladding=True, roofRails=True, bed=None, spokes=5, rimScale=0.66,
-            nose=dict(head=(0.8, 0.075), grille=(0.34, 0.7, 0.42), intake=(0.06, 0.24, 0.6), plate=0.25),
-            tail=dict(y=1.04, h=0.12, vertical=False, plate=0.56, bar=True))
+            nose=dict(head=(0.68, 0.11), grille=(0.37, 0.63, 0.44), intake=(0.06, 0.24, 0.6), plate=0.25, wrap=0.08),
+            tail=dict(wrap=0.08, y=1.04, h=0.15, vertical=False, plate=0.56, bar=True))
     if sid == 'pickup':
         return dict(
-            sill=0.34, bottomFront=0.5, bottomRear=0.58, pFront=12, pRear=20, section=9, tumble=0.04,
-            top=[(r, 1.15), (r + 0.04, 1.24), (L * 0.1, 1.25), (L * 0.5, 1.245), (L * 0.8, 1.22), (L + 0.15, 1.19), (f - 0.15, 1.14), (f, 1.01)],
-            gh=dict(wsBase=L * 0.8, roofFront=2.2, roofRear=0.5, rearBase=0.43, inset=0.88, topInset=0.13),
+            sill=0.34, bottomFront=0.5, bottomRear=0.58, pFront=12, pRear=20, tumble=0.02, crown=0.04, shoulderR=0.04, charY=0.6, tuck=0.06, haunch=0.04, bumperTrim=0.14, archGap=0.05,
+            top=[(r, 1.2), (r + 0.04, 1.28), (L * 0.1, 1.29), (L * 0.5, 1.29), (L * 0.8, 1.285), (L + 0.15, 1.27), (f - 0.12, 1.24), (f, 1.12)],
+            gh=dict(wsBase=L * 0.8, roofFront=2.2, roofRear=0.5, rearBase=0.43, inset=0.985, topInset=0.13),
             hatch=False, doors=4, cladding=True, roofRails=False, bed=dict(z0=r + 0.06, z1=0.36), spokes=6, rimScale=0.62,
-            nose=dict(head=(0.82, 0.1), grille=(0.3, 0.78, 0.56), intake=(0.04, 0.2, 0.6), plate=0.22),
-            tail=dict(y=1.02, h=0.34, vertical=True, plate=0.42, bar=False))
+            nose=dict(head=(0.72, 0.13), grille=(0.34, 0.7, 0.5), intake=(0.04, 0.2, 0.6), plate=0.22, wrap=0.05),
+            tail=dict(wrap=0.02, y=1.02, h=0.34, vertical=True, plate=0.42, bar=False))
     if sid == 'coupe':
         return dict(
-            sill=0.15, bottomFront=0.19, bottomRear=0.28, pFront=7, pRear=9, section=5.5, tumble=0.09,
+            sill=0.15, bottomFront=0.19, bottomRear=0.28, pFront=7, pRear=9, tumble=0.05, crown=0.05, shoulderR=0.06, charY=0.45, tuck=0.07, haunch=0.065, bumperTrim=0.08,
             top=[(r, 0.72), (r + 0.08, 0.84), (r + 0.3, 0.87), (L * 0.45, 0.84), (L * 0.78, 0.805), (L + 0.3, 0.75), (f - 0.2, 0.66), (f, 0.5)],
-            gh=dict(wsBase=L * 0.8, roofFront=L * 0.4, roofRear=0.2, rearBase=-0.62, inset=0.82, topInset=0.2),
+            gh=dict(wsBase=L * 0.8, roofFront=L * 0.4, roofRear=0.2, rearBase=-0.62, inset=0.96, topInset=0.2),
             hatch=False, doors=2, cladding=False, roofRails=False, bed=None, spokes=10, rimScale=0.72,
-            nose=dict(head=(0.74, 0.06), grille=(0.18, 0.46, 0.3), intake=(0.04, 0.16, 0.7), plate=0.3),
-            tail=dict(y=0.79, h=0.06, vertical=False, plate=0.45, bar=True))
+            nose=dict(head=(0.57, 0.085), grille=(0.18, 0.46, 0.3), intake=(0.04, 0.16, 0.7), plate=0.3, wrap=0.14),
+            tail=dict(wrap=0.12, y=0.79, h=0.095, vertical=False, plate=0.45, bar=True))
     return dict(  # sedan
-        sill=0.2, bottomFront=0.3, bottomRear=0.36, pFront=8, pRear=10, section=6.5, tumble=0.07,
-        top=[(r, 0.78), (r + 0.1, 0.92), (r + 0.35, 0.985), (-0.5, 0.99), (L * 0.45, 0.965), (L * 0.76, 0.93), (L + 0.3, 0.86), (f - 0.22, 0.79), (f, 0.66)],
-        gh=dict(wsBase=L * 0.76, roofFront=L * 0.42, roofRear=-0.02, rearBase=-0.62, inset=0.88, topInset=0.15),
+        sill=0.2, bottomFront=0.3, bottomRear=0.36, pFront=8, pRear=10, tumble=0.035, crown=0.05, shoulderR=0.045, charY=0.62, tuck=0.08, haunch=0.035, bumperTrim=0.1,
+        top=[(r, 0.86), (r + 0.06, 0.95), (r + 0.25, 0.99), (-0.5, 1.0), (L * 0.45, 0.975), (L * 0.76, 0.94), (L + 0.3, 0.88), (f - 0.16, 0.82), (f, 0.72)],
+        gh=dict(wsBase=L * 0.76, roofFront=L * 0.42, roofRear=-0.02, rearBase=-0.62, inset=0.985, topInset=0.15),
         hatch=False, doors=4, cladding=False, roofRails=False, bed=None, spokes=5, rimScale=0.66,
-        nose=dict(head=(0.8, 0.07), grille=(0.38, 0.66, 0.34), intake=(0.06, 0.26, 0.6), plate=0.27),
-        tail=dict(y=0.82, h=0.1, vertical=False, plate=0.45, bar=True))
+        nose=dict(head=(0.63, 0.095), grille=(0.39, 0.58, 0.34), intake=(0.06, 0.26, 0.6), plate=0.27, wrap=0.11),
+        tail=dict(wrap=0.1, y=0.82, h=0.14, vertical=False, plate=0.45, bar=True))
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +167,18 @@ def design_for(s):
 # ---------------------------------------------------------------------------
 
 
+# Cross-section of the lower body, from the bottom centre out and up to the roof
+# centre: (segment name, number of edges). Fixed counts keep every station's ring
+# aligned, so the shoulder and the character line run as clean edge loops.
+SECTION = (('under', 5), ('tuck', 5), ('lower', 4), ('upper', 6), ('shoulder', 6), ('top', 10))
+
+
 class BodyShape:
+    """Lower body as a loft of designed sections (not a superellipse): a flat floor, a
+    rounded tuck-under at the rocker, a lower side that swells out to the character
+    line, an upper side that leans in (tumblehome) to a tight shoulder radius, and
+    a crowned hood/deck. Wheel-arch haunches widen the lower side around each axle."""
+
     bulge = 0.035  # the loft stops this short of each tip; a domed cap closes it
 
     def __init__(self, s, d):
@@ -173,12 +189,13 @@ class BodyShape:
         self.zc = (self.f + self.r) / 2
         self.W = s['width']
         self.top = monotone(d['top'])
-        self.ra = s['wheelRadius'] + (0.07 if s['id'] == 'pickup' else 0.045)
+        self.ra = s['wheelRadius'] + d.get('archGap', 0.035)
         self.wheelY = s['wheelRadius']
-        self.n = d['section']
         self.zEndF = self.f - self.bulge
         self.zEndR = self.r + self.bulge
+        self.haunch = d['haunch']
         L = s['wheelbase']
+        self.axles = (0.0, L)
         self.bottom_base = monotone([
             (self.r, d['bottomRear']),
             (self.r + s['rearOverhang'] * 0.55, d['sill'] + 0.02),
@@ -187,54 +204,97 @@ class BodyShape:
             (self.f - s['frontOverhang'] * 0.55, d['sill'] + 0.02),
             (self.f, d['bottomFront']),
         ])
+        self._cache = {}
 
-    def half_w(self, z):
+    def plan_w(self, z, half):
         front = z >= self.zc
         u = (z - self.zc) / (self.f - self.zc) if front else (self.zc - z) / (self.zc - self.r)
         p = self.d['pFront'] if front else self.d['pRear']
-        return (self.W / 2) * max(0.0, 1 - min(1.0, abs(u)) ** p) ** (1 / p)
+        return half * max(0.0, 1 - min(1.0, abs(u)) ** p) ** (1 / p)
+
+    def haunch_at(self, z):
+        """0..1 bump centred on each axle, flat-topped over the arch."""
+        k = max(math.exp(-(((z - zw) / (self.ra * 1.45)) ** 4)) for zw in self.axles)
+        return k
+
+    def half_w(self, z):
+        return self.plan_w(z, self.W / 2)
 
     def bottom(self, z):
         """Bottom of the closed shell (the wheel arches are cut by Booleans later)."""
         return self.bottom_base(z)
 
-    def tumble(self, Y):
-        t = self.d['tumble']
-        return 1 - t * max(0.0, Y) ** 2 - 0.5 * t * max(0.0, -Y) ** 3
+    def profile(self, z):
+        """Half section at z: list of ((x, y), segment) from the bottom centre to the roof centre."""
+        key = round(z, 7)
+        hit = self._cache.get(key)
+        if hit is not None:
+            return hit
+        d = self.d
+        y0, y1 = self.bottom(z), self.top(z)
+        H = max(1e-4, y1 - y0)
+        hw = max(1e-4, self.half_w(z))
+        sc = min(1.0, hw / (self.W / 2))
+        hd = hw - self.haunch * sc                       # door skin; the arches swell out to hw
+        side = hw - self.haunch * sc * (1 - self.haunch_at(z))
+        crown = min(d['crown'], 0.15 * H)
+        ys = y1 - crown                                  # shoulder (belt) line
+        rs = min(d['shoulderR'], 0.22 * H, 0.3 * hw)     # shoulder radius
+        yc = y0 + d['charY'] * (ys - rs - y0)            # character line
+        xs = hd * (1 - d['tumble'])                       # the haunch fades out under the shoulder
+        tk = min(d['tuck'], 0.35 * (yc - y0))
+        xb = side - min(0.13, 0.3 * side)
+        xl = side - min(0.012, 0.02 * side)
+        pts = []
 
-    def point(self, z, X, Y):
-        y0 = self.bottom(z)
-        y1 = self.top(z)
-        return Vector((self.half_w(z) * X * self.tumble(Y), y0 + (y1 - y0) * (Y + 1) / 2, z))
+        def add(seg, n, fn):
+            for i in range(n):
+                pts.append((fn(i / n), seg))
 
-    def x_of_y(self, Y):
-        s = abs(Y) ** (self.n / 2)
-        return math.sqrt(max(0.0, 1 - s * s)) ** (2 / self.n)
+        add('under', 5, lambda t: (lerp(0.0, xb, t), y0))
+        add('tuck', 5, lambda t: (xb + (xl - xb) * math.sin(t * math.pi / 2), y0 + tk * (1 - math.cos(t * math.pi / 2))))
+        add('lower', 4, lambda t: (lerp(xl, side, math.sin(t * math.pi / 2)), lerp(y0 + tk, yc, t)))
+        add('upper', 6, lambda t: (lerp(side, xs, t ** 1.15), lerp(yc, ys - rs, t)))
+        cx, cy = xs - rs, ys - rs
+        add('shoulder', 6, lambda t: (cx + rs * math.cos(t * math.pi / 2), cy + rs * math.sin(t * math.pi / 2)))
+        add('top', 10, lambda t: ((cx) * (1 - t), ys + crown * (1 - (1 - t) ** 2)))
+        pts.append(((0.0, y1), 'top'))
+        self._cache[key] = pts
+        return pts
+
+    def deck_x(self, z):
+        """Inner edge of the shoulder radius: where the flat hood/deck/belt ledge begins."""
+        return next(p[0] for p, seg in self.profile(z) if seg == 'top')
+
+    def ring(self, z, sc=1.0, zz=None):
+        """Closed ring of Vectors at z (scaled by sc about the section centre for the end caps)."""
+        half = self.profile(z)
+        yc = (self.bottom(z) + self.top(z)) / 2
+        zz = z if zz is None else zz
+        full = [p for p, _ in half] + [(-x, y) for (x, y), _ in reversed(half[1:-1])]
+        return [Vector((x * sc, yc + (y - yc) * sc, zz)) for x, y in full]
+
+    def ring_segments(self):
+        half = [seg for _, seg in self.profile(self.zc)]
+        return half + list(reversed(half[1:-1]))
 
     def side_x(self, z, y):
-        y0 = self.bottom(z)
-        y1 = self.top(z)
-        if y <= y0 or y >= y1:
+        pts = [p for p, seg in self.profile(z) if seg != 'under']
+        if y <= pts[0][1] or y >= pts[-1][1]:
             return 0.0
-        Y = 2 * (y - y0) / (y1 - y0) - 1
-        return self.half_w(z) * self.x_of_y(Y) * self.tumble(Y)
+        for (xa, ya), (xb, yb) in zip(pts, pts[1:]):
+            if ya <= y <= yb and yb > ya:
+                return lerp(xa, xb, (y - ya) / (yb - ya))
+        return 0.0
 
     def top_y(self, z, x):
-        hw = self.half_w(z)
-        y0 = self.bottom(z)
-        y1 = self.top(z)
-        Y = 0.95
-        for _ in range(6):
-            X = min(1.0, abs(x) / max(1e-6, hw * self.tumble(Y)))
-            c = X ** (self.n / 2)
-            Y = math.sqrt(max(0.0, 1 - c * c)) ** (2 / self.n)
-        return y0 + (y1 - y0) * (Y + 1) / 2
-
-    def cap_point(self, end, X, Y, sc):
-        zE = self.zEndF if end == 1 else self.zEndR
-        p = self.point(zE, X, Y)
-        yc = (self.bottom(zE) + self.top(zE)) / 2
-        return Vector((p.x * sc, yc + (p.y - yc) * sc, zE + end * self.bulge * (1 - sc * sc)))
+        pts = [p for p, seg in self.profile(z) if seg in ('top', 'shoulder', 'upper')]
+        x = abs(x)
+        for (xa, ya), (xb, yb) in zip(reversed(pts), list(reversed(pts))[1:]):
+            # walking outward from the roof centre: x grows
+            if xa <= x <= xb and xb > xa:
+                return lerp(ya, yb, (x - xa) / (xb - xa))
+        return pts[0][1]
 
     def end_z(self, x, y, end):
         """Z of the nose (end = 1) or tail (end = -1) surface at (x, y); None outside."""
@@ -244,7 +304,11 @@ class BodyShape:
         def g(s):
             return s * self.side_x(zE, yc + (y - yc) / s) - abs(x)
 
-        if g(1) >= 0:
+        def inside(z):
+            w = self.side_x(z, y)
+            return w > 0 and w >= abs(x)
+
+        if self.bottom(zE) < y < self.top(zE) and g(1) >= 0:
             lo, hi = 1e-4, 1.0
             for _ in range(40):
                 m = (lo + hi) / 2
@@ -254,11 +318,11 @@ class BodyShape:
                     lo = m
             return zE + end * self.bulge * (1 - hi * hi)
         a, b = self.zc, zE
-        if self.side_x(a, y) < abs(x):
+        if not inside(a):
             found = False
-            for k in range(1, 21):
-                z = lerp(b, self.zc, k / 20)
-                if self.side_x(z, y) >= abs(x):
+            for k in range(1, 41):
+                z = lerp(b, self.zc, k / 40)
+                if inside(z):
                     a = z
                     found = True
                     break
@@ -266,33 +330,11 @@ class BodyShape:
                 return None
         for _ in range(40):
             m = (a + b) / 2
-            if self.side_x(m, y) >= abs(x):
+            if inside(m):
                 a = m
             else:
                 b = m
         return (a + b) / 2
-
-
-def section_ring(n, M, aspect=0.45):
-    """Arc-length-uniform ring on the unit superellipse (starts at +X mid-height, goes up)."""
-    N = 1440
-    pts = []
-    for i in range(N + 1):
-        t = 2 * math.pi * i / N
-        pts.append((spow(math.cos(t), 2 / n), spow(math.sin(t), 2 / n)))
-    cum = [0.0]
-    for i in range(1, N + 1):
-        cum.append(cum[-1] + math.hypot(pts[i][0] - pts[i - 1][0], (pts[i][1] - pts[i - 1][1]) * aspect))
-    X, Y = [], []
-    j = 0
-    for k in range(M):
-        target = cum[N] * k / M
-        while cum[j + 1] < target:
-            j += 1
-        t = (target - cum[j]) / max(1e-9, cum[j + 1] - cum[j])
-        X.append(lerp(pts[j][0], pts[j + 1][0], t))
-        Y.append(lerp(pts[j][1], pts[j + 1][1], t))
-    return X, Y
 
 
 # ---------------------------------------------------------------------------
@@ -311,7 +353,7 @@ def hex_rgb(h):
 def material_defs(paint, sporty):
     return {
         'paint': dict(color=paint, rough=0.36, metal=0.45, coat=1.0, coat_rough=0.06),
-        'glass': dict(color=0x0C1318, rough=0.03, alpha=0.48, double=True),
+        'glass': dict(color=0x080C10, rough=0.02, alpha=0.6, double=True),
         'glass_front': dict(color=0x18222A, rough=0.03, alpha=0.12, double=True),
         'trim': dict(color=0x15171A, rough=0.6, metal=0.1),
         'chrome': dict(color=0xDFE3E8, rough=0.12, metal=1.0),
@@ -332,6 +374,12 @@ def material_defs(paint, sporty):
         'lamp_tail': dict(color=0x5C0609, rough=0.18, emit=0xFF1E1E, strength=0.35),
         'lamp_reverse': dict(color=0xD9DBDE, rough=0.12),
         'lamp_turn': dict(color=0x8A4C08, rough=0.16),
+        # Lamp units: a dark reflector housing under a clear domed cover; the light
+        # guides and projectors inside live under the light_* nodes.
+        'lamp_housing': dict(color=0x2A2E33, rough=0.22, metal=1.0),
+        'lamp_tail_housing': dict(color=0x3A0508, rough=0.28, metal=0.2, coat=1.0, coat_rough=0.05),
+        'lamp_glass': dict(color=0xF2F5F8, rough=0.02, alpha=0.16, double=True),
+        'grille': dict(color=0x0E0F11, rough=0.32, metal=0.2),
         'plate': dict(color=0xEBEBE4, rough=0.5),
         'plate_ink': dict(color=0x1A2A52, rough=0.6),
         'well': dict(color=0x0A0A0B, rough=1.0, double=True),
@@ -660,7 +708,7 @@ def build_car(spec):
     nodes = {n: empty(n, body) for n in ('light_head', 'light_brake', 'light_reverse', 'turn_L', 'turn_R')}
 
     def gh_xb(z):
-        return shape.half_w(z) * gh['inset']
+        return shape.deck_x(z) * gh['inset']
 
     def gh_base(z):
         return shape.top_y(z, gh_xb(z)) - 0.012
@@ -675,8 +723,6 @@ def build_car(spec):
     zB = s['driverSeat']['z'] - 0.18  # B-pillar just behind the driver's eye
 
     # ------------------------------------------------------------------ lower body
-    RX, RY = section_ring(d['section'], 48)
-    M = len(RX)
     zs = []
     nEnd = 22
     phiF = math.acos(((shape.zEndF - shape.zc) / (f - shape.zc)) ** (d['pFront'] / 2))
@@ -691,24 +737,31 @@ def build_car(spec):
         z += 0.07
     # Extra stations around the arches so the Boolean edges stay round.
     for zw in (0.0, L):
-        for k in range(-8, 9):
-            zs.append(zw + shape.ra * 1.05 * k / 8)
+        for k in range(-10, 11):
+            zs.append(zw + shape.ra * 1.6 * k / 10)
     zs = sorted(zs)
     zs = [z for i, z in enumerate(zs) if i == 0 or z - zs[i - 1] > 0.006]
     cap_s = [0.86, 0.7, 0.52, 0.34, 0.17]
-    rows = [[shape.cap_point(-1, RX[k], RY[k], sc) for k in range(M)] for sc in reversed(cap_s)]
-    rows += [[shape.point(z, RX[k], RY[k]) for k in range(M)] for z in zs]
-    rows += [[shape.cap_point(1, RX[k], RY[k], sc) for k in range(M)] for sc in cap_s]
+
+    def cap_ring(end, sc):
+        zE = shape.zEndF if end == 1 else shape.zEndR
+        return shape.ring(zE, sc, zE + end * shape.bulge * (1 - sc * sc))
+
+    rows = [cap_ring(-1, sc) for sc in reversed(cap_s)]
+    rows += [shape.ring(z) for z in zs]
+    rows += [cap_ring(1, sc) for sc in cap_s]
+    M = len(rows[0])
+    segs = shape.ring_segments()
     row_z = [r_[0].z for r_ in rows]
 
     def body_mat(i, k):
         zMid = (row_z[i] + row_z[i + 1]) / 2
-        Ym = (RY[k] + RY[(k + 1) % M]) / 2
-        p = (rows[i][k] + rows[i + 1][(k + 1) % M]) / 2
+        a, b = segs[k], segs[(k + 1) % M]
         tip = abs(zMid - shape.zc) / ((f - shape.zc) if zMid > shape.zc else (shape.zc - r))
-        if Ym < -0.82:
+        if a == 'under' and b == 'under':
             return 'under'
-        if tip > 0.9 and Ym < -0.62:
+        y = (rows[i][k].y + rows[i + 1][(k + 1) % M].y) / 2
+        if tip > 0.9 and y < shape.bottom(zMid) + d['bumperTrim']:
             return 'trim'
         return 'paint'
 
@@ -934,7 +987,7 @@ def build_car(spec):
                 n.normalize()
                 if n.dot(outward(rows_[i][k])) < 0:
                     n = -n
-                orow.append(rows_[i][k] + n * offset)
+                orow.append(rows_[i][k] + n * (offset(k / nu, i / nv) if callable(offset) else offset))
             out.append(orow)
         return out
 
@@ -956,12 +1009,59 @@ def build_car(spec):
 
     def on_end(x, y, end):
         # Corners that fall just outside the outline are pulled in onto the body edge.
-        for k in range(12):
-            xx = x * (1 - 0.02 * k)
+        # A point past the corner would otherwise be found far along the flank.
+        zE = shape.zEndF if end == 1 else shape.zEndR
+        for k in range(30):
+            xx = x * (1 - 0.01 * k)
             z = shape.end_z(xx, y, end)
-            if z is not None:
+            if z is not None and abs(z - zE) < 0.28:
                 return Vector((xx, y, z))
         return None
+
+    slices = {}
+
+    def end_slice(y, end):
+        """Horizontal cut of the nose/tail at height y, from the centre line round the
+        corner and 0.5 m down the flank, with cumulative arc length and the arc length
+        of the corner (where the surface turns past 45 degrees)."""
+        key = (end, round(y, 4))
+        if key not in slices:
+            zE = shape.zEndF if end == 1 else shape.zEndR
+            xm = shape.side_x(zE - end * 0.45, y)
+            pts = []
+            for i in range(31):
+                x = xm * 0.995 * i / 30
+                z = shape.end_z(x, y, end)
+                if z is None:
+                    break
+                pts.append((x, z))
+            zl = pts[-1][1] if pts else zE
+            for i in range(1, 14):
+                z = zl - end * 0.04 * i
+                pts.append((shape.side_x(z, y), z))
+            cum = [0.0]
+            corner = None
+            for a, b in zip(pts, pts[1:]):
+                seg = math.hypot(b[0] - a[0], b[1] - a[1])
+                if corner is None and abs(b[1] - a[1]) > abs(b[0] - a[0]):
+                    corner = cum[-1]
+                cum.append(cum[-1] + seg)
+            slices[key] = (pts, cum, corner if corner is not None else cum[-1] * 0.5)
+        return slices[key]
+
+    def corner_s(y, end):
+        return end_slice(y, end)[2]
+
+    def on_wrap(s_, y, end):
+        """Point at arc length s_ from the centre line around the nose/tail (sign = side)."""
+        pts, cum, _ = end_slice(y, end)
+        sa = abs(s_)
+        if len(pts) < 2 or sa >= cum[-1]:
+            return None
+        i = max(0, bisect.bisect_right(cum, sa) - 1)
+        i = min(i, len(pts) - 2)
+        t = (sa - cum[i]) / max(1e-9, cum[i + 1] - cum[i])
+        return Vector((math.copysign(lerp(pts[i][0], pts[i + 1][0], t), s_), y, lerp(pts[i][1], pts[i + 1][1], t)))
 
     def front(x, y):
         return on_end(x, y, 1)
@@ -1013,28 +1113,94 @@ def build_car(spec):
     xo = W / 2 - 0.07
     head_p, tail_p, rev_p, turnL_p, turnR_p = Part(), Part(), Part(), Part(), Part()
     hc, hh = d['nose']['head']
+
+    def dome(h):
+        """Cover offset: h in the middle, a quarter of that at the rim."""
+        return lambda u, v: h * (0.25 + 0.75 * (math.sin(math.pi * u) * math.sin(math.pi * v)) ** 0.5)
+
+    def lamp_unit(surf, out, housing, nu, nv, inserts, cover=0.016):
+        """A lamp with depth: black gasket, reflector housing on the body, light guides and
+        lenses inside, and a clear domed cover over everything. surf(u, v, grow) is a point
+        on the body; inserts are (part, material, u0, u1, v0, v1, offset)."""
+        add_patch(details, 'trim', nu, 2, lambda u, v: surf(u, v, 0.012), 0.0015, out, 0.002)
+        add_patch(details, housing, nu, nv, lambda u, v: surf(u, v, 0.0), 0.003, out, 0.003)
+        for part, mat, u0, u1, v0, v1, off in inserts:
+            add_patch(part, mat, max(2, round(nu * (u1 - u0))), 1,
+                      lambda u, v, u0=u0, u1=u1, v0=v0, v1=v1: surf(lerp(u0, u1, u), lerp(v0, v1, v), 0.0), off, out, 0.003)
+        add_patch(details, 'lamp_glass', nu, nv, lambda u, v: surf(u, v, 0.004), dome(cover), out, 0.002)
+
+    def frame_at(surf, u, v, out):
+        """Matrix whose +Z is the body normal at surf(u, v)."""
+        p0 = surf(u, v, 0.0)
+        p1 = surf(min(1.0, u + 0.03), v, 0.0)
+        p2 = surf(u, min(1.0, v + 0.08), 0.0)
+        if None in (p0, p1, p2):
+            return None
+        n = (p1 - p0).cross(p2 - p0).normalized()
+        if n.dot(out(p0)) < 0:
+            n = -n
+        return Matrix.Translation(p0) @ n.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+
     for sx in (1, -1):
-        xi = min(xo - 0.24, W / 2 - (0.62 if sid == 'pickup' else 0.5))
-        add_patch(head_p, 'lamp_head', 14, 4, lambda u, v, sx=sx, xi=xi: front(sx * lerp(xi, xo, u), fy(hc) - hh / 2 + u * 0.025 + v * (hh + u * 0.02)), 0.008, outward_from(sx, 1), 0.006)
-        add_patch(details, 'trim', 14, 2, lambda u, v, sx=sx, xi=xi: front(sx * lerp(xi - 0.015, xo + 0.01, u), fy(hc) - hh / 2 - 0.014 + u * 0.025 + v * (hh + 0.028 + u * 0.02)), 0.003, outward_from(sx, 1), 0.003)
-        add_patch(turnL_p if sx > 0 else turnR_p, 'lamp_turn', 6, 2, lambda u, v, sx=sx: front(sx * lerp(xo - 0.17, xo - 0.02, u), fy(hc) - hh / 2 - 0.045 + v * 0.025 + u * 0.02), 0.007, outward_from(sx, 1), 0.004)
+        xi = min(xo - 0.26, W / 2 - (0.64 if sid == 'pickup' else 0.52))
+        out = outward_from(sx, 1)
+        turn_p = turnL_p if sx > 0 else turnR_p
+
+        def head_surf(u, v, g, sx=sx, xi=xi):
+            y = fy(hc) - hh / 2 - g + u * 0.015 + v * (hh + 2 * g + u * 0.012)
+            return on_wrap(sx * lerp(xi - g, corner_s(y, 1) + d['nose']['wrap'] + g, u), y, 1)
+
+        lamp_unit(head_surf, out, 'lamp_housing', 16, 4, [
+            (head_p, 'lamp_head', 0.03, 0.97, 0.8, 0.94, 0.006),   # DRL light guide
+            (head_p, 'lamp_head', 0.91, 0.97, 0.3, 0.8, 0.006),
+            (turn_p, 'lamp_turn', 0.68, 0.86, 0.12, 0.62, 0.005),
+        ])
+        rp = min(0.036, hh * 0.36)
+        for u in (0.18, 0.44):
+            m = frame_at(head_surf, u, 0.44, out)
+            if m is None:
+                continue
+            details.cylinder('lamp_housing', rp * 1.25, rp * 0.9, 0.01, 24, m @ xform(z=0.004), axis='Z')
+            details.torus('chrome', rp * 1.12, 0.0035, 24, 6, m @ xform(z=0.009))
+            head_p.cylinder('lamp_head', rp * 0.82, rp * 0.82, 0.008, 24, m @ xform(z=0.008), axis='Z')
         # Side mirrors: rounded housing, glass, stalk.
         mz = s['mirrorZ']
         my = gh_base(mz) + 0.1
         mx = shape.side_x(mz, gh_base(mz) - 0.04) or shape.half_w(mz) * 0.95
         details.box('paint', (0.15, 0.11, 0.19), xform(sx * (mx + 0.1), my, mz, ry=sx * 0.12), bevel=0.045, seg=4)
         details.box('mirror', (0.125, 0.085, 0.004), xform(sx * (mx + 0.1) + sx * 0.012, my, mz - 0.097, ry=math.pi + sx * 0.12), bevel=0.0015, seg=1)
-        details.box('trim', (0.1, 0.045, 0.08), xform(sx * (mx + 0.03), my - 0.03, mz + 0.02), bevel=0.012, seg=2)
+        # Stalk from the door's belt line up into the housing.
+        yb_ = gh_base(mz) - 0.015
+        details.box('trim', (0.11, my - 0.03 - yb_, 0.085), xform(sx * (mx + 0.035), (yb_ + my - 0.03) / 2, mz + 0.02), bevel=0.012, seg=2)
 
     g0, g1, gw = d['nose']['grille']
     gx = (W / 2) * gw
-    add_patch(details, 'trim', 16, 4, lambda u, v: front(lerp(-gx, gx, u) * (1 - 0.08 * v), lerp(fy(g0), fy(g1), v)), 0.005, PZ, 0.006)
-    bars = 3 if sid == 'pickup' else 0 if sid == 'coupe' else 2
-    for b in range(1, bars + 1):
-        yb = lerp(fy(g0), fy(g1), b / (bars + 1))
-        add_patch(details, 'chrome', 16, 1, lambda u, v, yb=yb: front(lerp(-gx * 0.96, gx * 0.96, u), yb - 0.008 + v * 0.016), 0.012, PZ, 0.008)
+    gy0, gy1 = fy(g0), fy(g1)
+
+    def grille_pt(x, y):
+        return front(x * (1 - 0.08 * (y - gy0) / (gy1 - gy0)), y)
+
+    # Recessed grille: a black cavity, gloss slats standing off it, and a proud surround.
+    add_patch(details, 'under', 16, 4, lambda u, v: grille_pt(lerp(-gx, gx, u), lerp(gy0, gy1, v)), 0.003, PZ, 0.004)
+    ns = max(2, round((gy1 - gy0) / 0.045))
+    for b in range(ns):
+        v0, v1 = (b + 0.22) / ns, (b + 0.66) / ns
+        add_patch(details, 'grille', 16, 1, lambda u, v, v0=v0, v1=v1: grille_pt(lerp(-gx, gx, u) * 0.97, lerp(gy0, gy1, lerp(v0, v1, v))), 0.012, PZ, 0.008)
+    surround = 'chrome' if sid in ('sedan', 'pickup') else 'grille'
+    bw = 0.024 if sid == 'pickup' else 0.016
+    add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy1 + v * bw), 0.015, PZ, 0.012)
+    add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy0 - bw + v * bw), 0.015, PZ, 0.012)
+    for sx in (1, -1):
+        add_patch(details, surround, 2, 6, lambda u, v, sx=sx: grille_pt(sx * (gx + u * bw), lerp(gy0, gy1, v)), 0.015, PZ, 0.012)
+    if sid == 'pickup':
+        yb = lerp(gy0, gy1, 0.55)
+        add_patch(details, 'chrome', 16, 1, lambda u, v: grille_pt(lerp(-gx, gx, u), yb - 0.018 + v * 0.036), 0.017, PZ, 0.014)
     i0, i1, iw = d['nose']['intake']
-    add_patch(details, 'trim', 16, 2, lambda u, v: front(lerp(-iw, iw, u) * (W / 2), lerp(fy(i0), fy(i1), v)), 0.005, PZ, 0.005)
+    iy0, iy1 = fy(i0), fy(i1)
+    add_patch(details, 'under', 16, 2, lambda u, v: front(lerp(-iw, iw, u) * (W / 2), lerp(iy0, iy1, v)), 0.003, PZ, 0.004)
+    for vv in (0.3, 0.65):
+        add_patch(details, 'grille', 16, 1, lambda u, v, vv=vv: front(lerp(-iw, iw, u) * (W / 2) * 0.97, lerp(iy0, iy1, vv + v * 0.12)), 0.01, PZ, 0.006)
+    add_patch(details, 'trim', 16, 1, lambda u, v: front(lerp(-iw, iw, u) * (W / 2 + 0.03), iy0 - 0.025 + v * 0.025), 0.008, PZ, 0.006)
     plate(front, fy(d['nose']['plate']), PZ)
 
     # Tail.
@@ -1045,14 +1211,22 @@ def build_car(spec):
     txo = W / 2 - 0.05
     vert = d['tail']['vertical']
     for sx in (1, -1):
-        txi = txo - 0.13 if vert else txo - (0.5 if sid == 'coupe' else 0.38)
-        add_patch(tail_p, 'lamp_tail', 12, 4, lambda u, v, sx=sx, txi=txi: back(sx * lerp(txi, txo, u), ty - th / 2 + v * th + (0 if vert else u * 0.015)), 0.008, outward_from(sx, -1), 0.006)
-        add_patch(details, 'trim', 12, 2, lambda u, v, sx=sx, txi=txi: back(sx * lerp(txi - 0.012, txo + 0.008, u), ty - th / 2 - 0.012 + v * (th + 0.024) + (0 if vert else u * 0.015)), 0.003, outward_from(sx, -1), 0.003)
-        ry_ = ty - th / 2 + 0.09 if vert else ty - th / 2 - 0.045
-        rx0 = txi + 0.015 if vert else txi + 0.03
-        add_patch(rev_p, 'lamp_reverse', 4, 1, lambda u, v, sx=sx, rx0=rx0, ry_=ry_: back(sx * lerp(rx0, rx0 + 0.1, u), ry_ + v * 0.035), 0.011 if vert else 0.008, outward_from(sx, -1), 0.004)
-        tny = ty + th / 2 - 0.08 if vert else ty - th / 2 - 0.045
-        add_patch(turnL_p if sx > 0 else turnR_p, 'lamp_turn', 4, 1, lambda u, v, sx=sx, tny=tny: back(sx * lerp(txo - 0.13, txo - 0.02, u), tny + v * 0.035), 0.011 if vert else 0.008, outward_from(sx, -1), 0.004)
+        txi = txo - 0.13 if vert else txo - (0.5 if sid == 'coupe' else 0.4)
+        turn_p = turnL_p if sx > 0 else turnR_p
+
+        def tail_surf(u, v, g, sx=sx, txi=txi):
+            y = ty - th / 2 - g + v * (th + 2 * g) + (0 if vert else u * 0.015)
+            c = corner_s(y, -1)
+            s0 = c - 0.12 if vert else txi
+            return on_wrap(sx * lerp(s0 - g, c + d['tail']['wrap'] + g, u), y, -1)
+
+        if vert:
+            inserts = [(tail_p, 'lamp_tail', 0.14, 0.86, v0, v0 + 0.09, 0.006) for v0 in (0.82, 0.62, 0.42)]
+            inserts += [(turn_p, 'lamp_turn', 0.14, 0.86, 0.24, 0.34, 0.005), (rev_p, 'lamp_reverse', 0.14, 0.86, 0.05, 0.18, 0.005)]
+        else:
+            inserts = [(tail_p, 'lamp_tail', 0.03, 0.97, 0.72, 0.88, 0.006), (tail_p, 'lamp_tail', 0.88, 0.97, 0.16, 0.72, 0.006),
+                       (rev_p, 'lamp_reverse', 0.07, 0.36, 0.16, 0.56, 0.005), (turn_p, 'lamp_turn', 0.42, 0.72, 0.16, 0.56, 0.005)]
+        lamp_unit(tail_surf, outward_from(sx, -1), 'lamp_tail_housing', 12, 4, inserts, cover=0.012)
         if sid != 'pickup' or sx < 0:
             ex = sx * (W / 2 - 0.36)
             ey = ty0 + 0.07
@@ -1062,7 +1236,8 @@ def build_car(spec):
                 details.disc('under', 0.034, 24, xform(ex, ey, ez - 0.05, ry=math.pi))
     if d['tail']['bar']:
         bx = W / 2 - (0.55 if sid == 'coupe' else 0.43)
-        add_patch(tail_p, 'lamp_tail', 18, 1, lambda u, v: back(lerp(-bx, bx, u), ty + th / 2 - 0.028 + v * 0.02), 0.007, NZ, 0.004)
+        add_patch(details, 'lamp_tail_housing', 18, 1, lambda u, v: back(lerp(-bx, bx, u), ty + th / 2 - 0.04 + v * 0.04), 0.004, NZ, 0.004)
+        add_patch(tail_p, 'lamp_tail', 18, 1, lambda u, v: back(lerp(-bx, bx, u), ty + th / 2 - 0.026 + v * 0.012), 0.007, NZ, 0.004)
     plate(back, lerp(ty0, ty - th / 2, d['tail']['plate']), NZ)
     add_patch(details, 'trim', 16, 2, lambda u, v: back(lerp(-1, 1, u) * (W / 2 - 0.3), ty0 + 0.015 + v * 0.07), 0.004, NZ, 0.005)
 
@@ -1136,7 +1311,7 @@ def build_car(spec):
     dashTop = min(belt - 0.005, sight(zDash) - 0.07)
     zWs = gh['wsBase'] - 0.02
     wsY = gh_base(zWs)
-    dashW = 2 * (shape.half_w(zDash) * gh['inset'] - 0.04)
+    dashW = 2 * (gh_xb(zDash) - 0.04)
 
     def quad_bezier(p0, p1, p2, n):
         return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0], (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1])
@@ -1370,6 +1545,46 @@ def export(path):
     )
 
 
+def make_lod():
+    """
+    Background copy for parked and passing cars: same node contract, cabin
+    contents removed (the 'interior' / 'steering_wheel' empties stay) and the
+    dense meshes decimated. Returns the triangle count.
+    """
+    interior = bpy.data.objects.get('interior')
+    if interior:
+        for o in list(interior.children_recursive):
+            if o.type == 'MESH':
+                bpy.data.objects.remove(o, do_unlink=True)
+    for o in bpy.context.scene.objects:
+        if o.type != 'MESH':
+            continue
+        o.data.calc_loop_triangles()
+        n = len(o.data.loop_triangles)
+        if n < 1500:
+            continue
+        # Roughly a third of the triangles overall; mirrored so both flanks match, then
+        # normals rebuilt (collapsing drops the transferred custom normals).
+        mod = o.modifiers.new('lod', 'DECIMATE')
+        mod.decimate_type = 'COLLAPSE'
+        mod.ratio = max(0.18, min(0.6, 1500 / n + 0.12))
+        mod.use_symmetry = True
+        mod.symmetry_axis = 'X'
+        mod.use_collapse_triangulate = True
+        wn = o.modifiers.new('lod_normals', 'WEIGHTED_NORMAL')
+        wn.keep_sharp = True
+        wn.weight = 50
+    tris = 0
+    deps = bpy.context.evaluated_depsgraph_get()
+    for o in bpy.context.scene.objects:
+        if o.type == 'MESH':
+            m = o.evaluated_get(deps).to_mesh()
+            m.calc_loop_triangles()
+            tris += len(m.loop_triangles)
+            o.evaluated_get(deps).to_mesh_clear()
+    return tris
+
+
 def main():
     argv = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
     specs_path, out_dir, ids = None, None, []
@@ -1397,6 +1612,10 @@ def main():
         path = os.path.join(out_dir, f'{sid}.glb')
         export(path)
         print(f'[build_vehicles] {sid} {tris} tris -> {path} ({os.path.getsize(path) // 1024} KB)', flush=True)
+        lod_tris = make_lod()
+        path = os.path.join(out_dir, f'{sid}.lod.glb')
+        export(path)
+        print(f'[build_vehicles] {sid} LOD {lod_tris} tris -> {path} ({os.path.getsize(path) // 1024} KB)', flush=True)
 
 
 main()

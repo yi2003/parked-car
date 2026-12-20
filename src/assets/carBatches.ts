@@ -4,8 +4,9 @@
 // parked cars costs four draw calls per model. Paint takes per-instance color;
 // the other parts bake their material colors into vertex colors. Parts that
 // can't be seen from outside (cabin shells, calipers) are dropped and the
-// wheels come from the same generator at its lighter tessellation, which
-// roughly halves the triangles per parked car.
+// wheels come from the same generator at its lighter tessellation. Bodies come
+// from the decimated `<id>.lod.glb` when present (about a third of the full
+// model's triangles).
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -23,8 +24,9 @@ export interface CarBatch {
 }
 
 type Part = 'paint' | 'glass' | 'matte' | 'shiny';
-const SHINY = new Set(['chrome', 'rim', 'mirror']);
-const SKIP = new Set(['brake', 'caliper', 'interior', 'headliner', 'gauge', 'screen', 'accent']);
+const SHINY = new Set(['chrome', 'rim', 'mirror', 'lamp_housing']);
+// lamp_glass is the clear cover over each lamp unit: merged into the tinted glass batch it would hide the lamps.
+const SKIP = new Set(['brake', 'caliper', 'interior', 'headliner', 'gauge', 'screen', 'accent', 'lamp_glass']);
 const WHEELS = /^(wheel|steer|brakes)_(FL|FR|RL|RR)$/;
 
 function underNode(o: THREE.Object3D, test: (name: string) => boolean): boolean {
@@ -42,8 +44,8 @@ function partOf(mat: THREE.Material): Part | null {
 const cache = new Map<string, CarBatch>();
 
 export function carBatch(id: ModelId): CarBatch {
-  const glb = loadedModel(id);
-  const key = `${id}:${glb ? 'glb' : 'procedural'}`;
+  const glb = loadedModel(id, true);
+  const key = `${id}:${glb ? (glb === loadedModel(id) ? 'glb' : 'lod') : 'procedural'}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const spec = MODEL_SPECS[id];

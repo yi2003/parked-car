@@ -4,26 +4,76 @@ import { SCENARIOS, getScenario } from '../levels/scenarios';
 import { VEHICLE_LIST, turningCircle, type VehicleId } from '../levels/vehicles';
 import { CAMERA_LABELS } from '../render/cameraRig';
 import { Cluster, InsetFrames, PdcDisplay, Toast } from './widgets';
-import { TouchControls } from './TouchControls';
+import { DualSticks } from './DualSticks';
+import { MobileMenu, MobileStatus, MobileTopBar } from './MobileHud';
+import { ChallengePanel, Help, LearnPanel } from './panels';
 import { ResultCard } from './ResultCard';
 import { Icon } from './icons';
 import { RecIndicator, ReplayControls } from './ReplayControls';
 
 const HELP_KEY = 'parking-sim:help-seen';
+const STICKS_KEY = 'parking-sim:desktop-sticks';
 
-function useIsTouch() {
-  const [touch, setTouch] = useState(() => matchMedia('(pointer: coarse)').matches || window.innerWidth < 720);
+const MOBILE_QUERY = '(pointer: coarse), (max-width: 899px)';
+
+/** Mobile HUD on coarse pointers (phones, tablets) or narrow windows. */
+function useLayout() {
+  const read = () => ({ mobile: matchMedia(MOBILE_QUERY).matches, portrait: window.innerHeight > window.innerWidth });
+  const [layout, setLayout] = useState(read);
   useEffect(() => {
-    const on = () => setTouch(matchMedia('(pointer: coarse)').matches || window.innerWidth < 720);
+    const on = () => setLayout(read());
     window.addEventListener('resize', on);
-    return () => window.removeEventListener('resize', on);
+    window.addEventListener('orientationchange', on);
+    return () => {
+      window.removeEventListener('resize', on);
+      window.removeEventListener('orientationchange', on);
+    };
   }, []);
-  return touch;
+  return layout;
+}
+
+function stored(key: string) {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function store(key: string, on: boolean) {
+  try {
+    localStorage.setItem(key, on ? '1' : '0');
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Block browser gestures that would fight the sticks: iOS pinch, double-tap zoom, long-press menus. */
+function useGestureGuards() {
+  useEffect(() => {
+    const stop = (e: Event) => e.preventDefault();
+    const pinch = (e: TouchEvent) => {
+      if (e.touches.length > 1 && !(e.target as HTMLElement).closest?.('.m-sheet')) e.preventDefault();
+    };
+    document.addEventListener('gesturestart', stop);
+    document.addEventListener('gesturechange', stop);
+    document.addEventListener('dblclick', stop);
+    document.addEventListener('contextmenu', stop);
+    document.addEventListener('touchmove', pinch, { passive: false });
+    return () => {
+      document.removeEventListener('gesturestart', stop);
+      document.removeEventListener('gesturechange', stop);
+      document.removeEventListener('dblclick', stop);
+      document.removeEventListener('contextmenu', stop);
+      document.removeEventListener('touchmove', pinch);
+    };
+  }, []);
 }
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [engine, setEngine] = useState<Engine | null>(null);
+  useGestureGuards();
   useEffect(() => {
     const e = new Engine(canvasRef.current!);
     e.load('learn', 'suburban-parallel', 'sedan');
@@ -47,7 +97,13 @@ export function App() {
 
 function Hud({ engine }: { engine: Engine }) {
   const hud = useSyncExternalStore(engine.store.subscribe, engine.store.get);
-  const touch = useIsTouch();
+  const { mobile, portrait } = useLayout();
+  const touch = mobile;
+  const [deskSticks, setDeskSticks] = useState(() => stored(STICKS_KEY));
+  const [menu, setMenu] = useState(false);
+  const driving = !hud.replay && !hud.result;
+  const sticks = (mobile || deskSticks) && driving;
+  useEffect(() => engine.setCompactUi(mobile, sticks), [engine, mobile, sticks]);
   const [help, setHelp] = useState(() => {
     try {
       return !localStorage.getItem(HELP_KEY);
@@ -66,24 +122,36 @@ function Hud({ engine }: { engine: Engine }) {
   const def = getScenario(hud.scenarioId);
   const nextDef = SCENARIOS.find((s) => s.index === def.index + 1);
 
+  const toggleSticks = () => {
+    store(STICKS_KEY, !deskSticks);
+    setDeskSticks(!deskSticks);
+  };
+
   return (
-    <>
-      <TopBar engine={engine} hud={hud} onHelp={() => setHelp(true)} />
+    <div className={mobile ? 'ui-mobile' : 'ui-desktop'}>
+      {mobile ? (
+        <MobileTopBar engine={engine} hud={hud} onMenu={() => setMenu(true)} />
+      ) : (
+        <TopBar engine={engine} hud={hud} onHelp={() => setHelp(true)} sticks={deskSticks} onSticks={toggleSticks} />
+      )}
       <InsetFrames insets={hud.insets} />
       <Toast toast={hud.toast} />
       {hud.rec && <RecIndicator rec={hud.rec} />}
       {hud.replay ? (
         <ReplayControls engine={engine} hud={hud} />
+      ) : mobile ? (
+        <MobileStatus hud={hud} portrait={portrait} />
       ) : (
         <>
-          {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={touch} /> : <ChallengePanel hud={hud} compact={touch} />}
-          <div className={`bottom-hud ${touch ? 'touch' : ''}`}>
+          {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={false} /> : <ChallengePanel hud={hud} compact={false} />}
+          <div className="bottom-hud">
             <Cluster hud={hud} onShift={(g) => engine.shift(g)} />
-            <PdcDisplay pdc={hud.pdc} compact={touch} />
+            <PdcDisplay pdc={hud.pdc} />
           </div>
-          {touch && <TouchControls engine={engine} steerDeg={hud.steerDeg} gear={hud.gear} />}
         </>
       )}
+      {sticks && <DualSticks engine={engine} steerDeg={hud.steerDeg} gear={hud.gear} holding={hud.holding} />}
+      {menu && mobile && <MobileMenu engine={engine} hud={hud} onClose={() => setMenu(false)} onHelp={() => setHelp(true)} />}
       {hud.result && (
         <ResultCard
           hud={hud}
@@ -93,13 +161,13 @@ function Hud({ engine }: { engine: Engine }) {
           onClose={() => engine.dismissResult()}
         />
       )}
-      {help && <Help onClose={closeHelp} touch={touch} />}
+      {help && <Help onClose={closeHelp} touch={touch || deskSticks} />}
       <div className="fps muted">{hud.fps} fps · {hud.vehicleSource === 'glb' ? '.glb model' : 'procedural model'}</div>
-    </>
+    </div>
   );
 }
 
-function TopBar({ engine, hud, onHelp }: { engine: Engine; hud: HudState; onHelp: () => void }) {
+function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud: HudState; onHelp: () => void; sticks: boolean; onSticks: () => void }) {
   const learn = hud.mode === 'learn';
   return (
     <header className="topbar glass">
@@ -146,6 +214,9 @@ function TopBar({ engine, hud, onHelp }: { engine: Engine; hud: HudState; onHelp
         <button className={`pill ${hud.backup ? 'on' : ''}`} onClick={() => engine.toggleBackup()} title="Backup camera (B)">
           Cam
         </button>
+        <button className={`pill ${hud.trafficOn ? 'on' : ''}`} onClick={() => engine.setTraffic(!hud.trafficOn)} title="Moving traffic on / off (T)" aria-pressed={hud.trafficOn}>
+          Traffic
+        </button>
         {hud.lastReplay && !hud.replay && (
           <button className="pill" onClick={() => engine.watchReplay()} title={`Replay the last attempt (${hud.lastReplay.duration.toFixed(1)} s)`}>
             Replay
@@ -174,189 +245,13 @@ function TopBar({ engine, hud, onHelp }: { engine: Engine; hud: HudState; onHelp
         <button className="pill icon" onClick={() => engine.reset()} title="Reset (R)" aria-label="Reset">
           <Icon name="reset" />
         </button>
+        <button className={`pill ${sticks ? 'on' : ''}`} onClick={onSticks} title="Show the on-screen thumbsticks (touch / mouse testing)" aria-pressed={sticks}>
+          Sticks
+        </button>
         <button className="pill icon" onClick={onHelp} title="Controls" aria-label="Help">
           ?
         </button>
       </div>
     </header>
-  );
-}
-
-function fmtTime(t: number) {
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s.toFixed(1).padStart(4, '0')}`;
-}
-
-function LearnPanel({ engine, hud, compact }: { engine: Engine; hud: HudState; compact: boolean }) {
-  const [open, setOpen] = useState(!compact);
-  const d = hud.demo;
-  const demoActive = d.status === 'playing' || d.status === 'paused';
-  const g = hud.guide;
-  return (
-    <aside className={`side-panel glass ${compact ? 'compact' : ''}`}>
-      <button className="panel-head" onClick={() => setOpen(!open)}>
-        <span className="eyebrow">Learn · {getScenario(hud.scenarioId).tagline}</span>
-        <span className="chev">{open ? '▾' : '▸'}</span>
-      </button>
-      {demoActive ? (
-        <div className="guide">
-          <div className="eyebrow">Auto-Demo</div>
-          <div className="guide-title">{d.label || 'Playing optimal maneuver'}</div>
-        </div>
-      ) : (
-        g && (
-          <div className="guide">
-            <div className="step-dots">
-              {Array.from({ length: g.total }, (_, i) => (
-                <span key={i} className={i < g.index ? 'done' : i === g.index ? 'cur' : ''} />
-              ))}
-            </div>
-            <div className="guide-title">{g.title}</div>
-            {open && <div className="guide-detail">{g.detail}</div>}
-            {g.live && <div className="guide-live">{g.live}</div>}
-          </div>
-        )
-      )}
-      {open && hud.diagnostic && (
-        <div className="diagnostic">
-          <b>What happened:</b> {hud.diagnostic}
-        </div>
-      )}
-      <div className="demo">
-        <div className="demo-row">
-          <button className="btn primary small" onClick={() => engine.toggleDemo()} disabled={d.status === 'solving'}>
-            {d.status === 'solving' ? 'Solving…' : d.status === 'playing' ? '❚❚ Pause' : demoActive ? '▶ Resume' : '▶ Auto-Demo'}
-          </button>
-          {[0.5, 1, 2].map((s) => (
-            <button key={s} className={`btn small ${d.speed === s ? 'on' : ''}`} onClick={() => engine.setDemoSpeed(s)}>
-              {s}×
-            </button>
-          ))}
-          {demoActive && (
-            <button className="btn small ghost" onClick={() => engine.stopDemo(true)} title="Take the wheel">
-              Take over
-            </button>
-          )}
-        </div>
-        {(d.status === 'ready' || demoActive) && (
-          <div className="demo-row">
-            <input
-              type="range"
-              min={0}
-              max={d.duration}
-              step={0.05}
-              value={demoActive ? d.t : 0}
-              onChange={(e) => engine.seekDemo(parseFloat(e.target.value))}
-              aria-label="Demo timeline"
-            />
-            <span className="muted mono">
-              {d.t.toFixed(1)}/{d.duration.toFixed(1)}s · {d.shifts} shifts
-            </span>
-          </div>
-        )}
-        {d.status === 'failed' && <div className="muted small">No collision-free demo found for this car here ({d.reason}).</div>}
-      </div>
-      {open && (
-        <div className="legend muted">
-          <span className="sw blue" /> front wheels <span className="sw orange" /> rear wheels <span className="sw red" /> overhang swing <span className="sw yellow" /> rear cut-in
-        </div>
-      )}
-    </aside>
-  );
-}
-
-function ChallengePanel({ hud, compact }: { hud: HudState; compact: boolean }) {
-  const def = getScenario(hud.scenarioId);
-  const best = hud.best[def.id];
-  return (
-    <aside className={`side-panel glass ${compact ? 'compact' : ''}`}>
-      <div className="eyebrow">
-        Challenge {def.index}/8 · {def.tagline}
-      </div>
-      <div className="stats">
-        <div>
-          <span className="muted">Time</span>
-          <b className="mono">{fmtTime(hud.time)}</b>
-          <span className="muted small">par {def.parTime}s</span>
-        </div>
-        <div>
-          <span className="muted">Shifts</span>
-          <b className="mono">{hud.shifts}</b>
-        </div>
-        <div>
-          <span className="muted">Repairs</span>
-          <b className={`mono ${hud.bill ? 'bad' : ''}`}>${hud.bill.toLocaleString('en-US')}</b>
-        </div>
-        {best && (
-          <div>
-            <span className="muted">Best</span>
-            <b>{best.grade}</b>
-          </div>
-        )}
-      </div>
-      {!compact && hud.repairs.length > 0 && (
-        <div className="bill-list">
-          {hud.repairs.slice(-4).map((r, i) => (
-            <div key={i}>
-              <span>{r.label}</span>
-              <span>${r.cost.toLocaleString('en-US')}</span>
-            </div>
-          ))}
-        </div>
-      )}
-      {hud.traffic && (
-        <div className={`traffic ${hud.traffic.waiting ? 'waiting' : ''}`}>
-          <span>{hud.traffic.waiting ? 'Driver waiting behind you' : 'Traffic approaching'}</span>
-          <div className="bar">
-            <div style={{ width: `${hud.traffic.patience * 100}%`, background: hud.traffic.patience > 0.6 ? '#34c759' : hud.traffic.patience > 0.3 ? '#ffd60a' : '#ff3b30' }} />
-          </div>
-        </div>
-      )}
-      <div className="muted small">Shift to P inside the green space to finish.</div>
-    </aside>
-  );
-}
-
-function Help({ onClose, touch }: { onClose: () => void; touch: boolean }) {
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="help glass" onClick={(e) => e.stopPropagation()}>
-        <h2>Controls</h2>
-        {touch ? (
-          <ul>
-            <li>Drag the wheel (bottom-left) — it turns ~3 times lock-to-lock.</li>
-            <li>Hold BRAKE / GAS; press higher on the pedal for more.</li>
-            <li>P / R / N / D selector on the right. Releasing the brake in D or R creeps at ~5 km/h.</li>
-            <li>Top bar: camera, guides, backup camera, mute, reset.</li>
-          </ul>
-        ) : (
-          <table className="keys">
-            <tbody>
-              <tr><td>A / D · ← / →</td><td>Steer (hold to turn the wheel)</td></tr>
-              <tr><td>W · ↑</td><td>Drive forward (brakes while reversing)</td></tr>
-              <tr><td>S · ↓</td><td>Brake — keep holding once stopped to reverse</td></tr>
-              <tr><td>Space</td><td>Handbrake</td></tr>
-              <tr><td>Mouse drag</td><td>Look around (chase / driver view)</td></tr>
-              <tr><td>1 2 3 4 · Q / E</td><td>P R N D manually (interlock: &lt; 1.5 km/h)</td></tr>
-              <tr><td>C</td><td>Cycle camera: top / chase / driver / orbit</td></tr>
-              <tr><td>Z / X</td><td>Glance left / right (driver view)</td></tr>
-              <tr><td>B</td><td>Backup camera (auto in R)</td></tr>
-              <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>
-              <tr><td>R · M</td><td>Reset · Mute</td></tr>
-              <tr><td>Mouse wheel</td><td>Zoom top-down view</td></tr>
-              <tr><td>REC · Replay</td><td>Record a video · watch the last attempt (top bar)</td></tr>
-            </tbody>
-          </table>
-        )}
-        <p className="muted">
-          Release the brake in D or R and the car creeps like a real automatic. The wheel never snaps — plan your turns. Finish by
-          shifting to P inside the green space.
-        </p>
-        <button className="btn primary" onClick={onClose}>
-          Let's drive
-        </button>
-      </div>
-    </div>
   );
 }

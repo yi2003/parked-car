@@ -2,8 +2,9 @@
 // asphalt/concrete ground (grain + stains), painted markings, raised 0.15 m
 // curbs, parked cars instanced from the vehicle .glb models with per-car paint
 // and contact shadows, wheel stops, pillars, walls, bollards, garage ceiling +
-// lights, merged buildings (storefront, ledges, cornices, setbacks) and
-// instanced trees.
+// lights, merged buildings (storefront with backlit windows, ledges, cornices,
+// setbacks), instanced trees, the street/lot props (src/render/props.ts) and
+// the ramp tunnel traffic leaves garages through.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -26,9 +27,11 @@ import {
   pillarTexture,
   roofTexture,
   sidewalkTexture,
+  storefrontGlowTexture,
   storefrontTexture,
   textTexture,
 } from './textures';
+import { buildProps } from './props';
 
 /** Render layers: 0 world, 1 ceiling-only (hidden from top/orbit views), 2 backup guides, 3 learn overlays. */
 export const LAYER_CEILING = 1;
@@ -39,6 +42,8 @@ export interface Environment {
   group: THREE.Group;
   lights: THREE.Light[];
   sun: THREE.DirectionalLight | null;
+  /** Volumes the chase camera must stay out of (awnings, umbrellas, canopies, lamp heads, tree crowns). */
+  keepOut: THREE.Box3[];
   dispose(): void;
 }
 
@@ -183,7 +188,10 @@ export function buildEnvironment(b: BuiltScenario): Environment {
   // Walls, bins, bollards, meters, lamps.
   const wallMat = track(new THREE.MeshStandardMaterial({ map: garage ? concreteTexture() : brickTexture(), roughness: 0.92 }));
   for (const o of L.obstacles) {
-    if (o.kind === 'wall' && o.shape.type === 'box') {
+    if (o.decor) continue; // drawn with the street props
+    if (o.id === 'wall-end' && L.traffic && o.shape.type === 'box') {
+      group.add(buildRampWall(o, L.traffic.lanes[0].path[0].x, wallMat, track));
+    } else if (o.kind === 'wall' && o.shape.type === 'box') {
       const s = o.shape;
       const geo = track(new THREE.BoxGeometry(s.w, o.height, s.l));
       const mesh = new THREE.Mesh(geo, wallMat);
@@ -226,22 +234,26 @@ export function buildEnvironment(b: BuiltScenario): Environment {
 
   // Decor.
   const fixtureMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe8f0ff, emissiveIntensity: 1.6 }));
+  const lampHeadMat = track(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffd9a0, emissiveIntensity: { day: 0.35, overcast: 0.9, dusk: 2.4, garage: 1.6 }[L.lighting] }));
   const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 }));
   const leafMat = track(new THREE.MeshStandardMaterial({ color: 0x3f6f35, roughness: 0.95 }));
   const lights: THREE.Light[] = [];
   const buildings = L.decor.filter((d): d is Extract<Decor, { type: 'building' }> => d.type === 'building');
-  if (buildings.length) group.add(buildBuildings(buildings, track));
+  if (buildings.length) group.add(buildBuildings(buildings, track, { day: 0.22, overcast: 0.5, dusk: 1.1, garage: 0.6 }[L.lighting]));
   const trees = L.decor.filter((d): d is Extract<Decor, { type: 'tree' }> => d.type === 'tree');
   if (trees.length) group.add(buildTrees(trees, trunkMat, track));
   for (const d of L.decor) {
     if (d.type === 'building' || d.type === 'tree' || d.type === 'wheelStop') continue;
-    group.add(buildDecor(d, L.ceiling ?? 0, { fixtureMat, trunkMat, leafMat }, track, lights, L.lighting));
+    group.add(buildDecor(d, L.ceiling ?? 0, { fixtureMat: d.type === 'lamp' ? lampHeadMat : fixtureMat, trunkMat, leafMat }, track, lights, L.lighting));
   }
   for (const l of lights) group.add(l);
+  const props = buildProps(b, track);
+  group.add(props.group);
 
   return {
     group,
     lights,
+    keepOut: props.keepOut,
     sun: null,
     dispose() {
       for (const d of disposables) d.dispose();
@@ -314,6 +326,14 @@ function buildDecor(
     case 'building':
     case 'tree':
     case 'wheelStop':
+    case 'prop':
+    case 'awning':
+    case 'sign':
+    case 'storeCanopy':
+    case 'crosswalk':
+    case 'curbPaint':
+    case 'manhole':
+    case 'leaves':
       return new THREE.Group(); // merged / instanced elsewhere
     case 'text': {
       const mesh = new THREE.Mesh(track(new THREE.PlaneGeometry(2.4, 0.6)), track(new THREE.MeshStandardMaterial({ map: textTexture(d.text), transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 })));
@@ -389,6 +409,47 @@ export function contactShadows(mats: THREE.Matrix4[], track: Track): THREE.Insta
   return inst;
 }
 
+/**
+ * Garage end wall with the ramp portal that traffic drives into: the wall in
+ * three pieces around the opening and a dark tunnel behind it. Collision is
+ * unchanged (the player still meets a solid wall).
+ */
+function buildRampWall(o: ObstacleDef, laneX: number, wallMat: THREE.Material, track: Track): THREE.Group {
+  const s = o.shape as Extract<ObstacleDef['shape'], { type: 'box' }>;
+  const g = new THREE.Group();
+  const x0 = s.cx - s.w / 2;
+  const x1 = s.cx + s.w / 2;
+  const p0 = laneX - 1.75;
+  const p1 = laneX + 1.75;
+  const H = o.height;
+  const portalH = Math.min(H - 0.12, 2.28);
+  const piece = (a: number, b: number, y0: number, y1: number) => {
+    const m = new THREE.Mesh(track(new THREE.BoxGeometry(b - a, y1 - y0, s.l)), wallMat);
+    m.position.set((a + b) / 2, (y0 + y1) / 2, s.cz);
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
+  };
+  piece(x0, p0, 0, H);
+  piece(p1, x1, 0, H);
+  piece(p0, p1, portalH, H);
+  // Tunnel: dark inside, sloping up out of sight.
+  const depth = 12;
+  const tunnel = new THREE.Mesh(track(new THREE.BoxGeometry(p1 - p0 + 0.6, portalH + 0.4, depth)), track(new THREE.MeshStandardMaterial({ color: 0x0c0d0f, roughness: 1, side: THREE.BackSide })));
+  tunnel.position.set(laneX, (portalH + 0.4) / 2 - 0.02, s.cz + s.l / 2 + depth / 2);
+  g.add(tunnel);
+  // Yellow/black hazard frame around the opening.
+  const hz = track(new THREE.MeshStandardMaterial({ color: 0xf2c200, roughness: 0.6 }));
+  for (const x of [p0 - 0.06, p1 + 0.06]) {
+    const m = new THREE.Mesh(track(new THREE.BoxGeometry(0.12, portalH, 0.04)), hz);
+    m.position.set(x, portalH / 2, s.cz - s.l / 2 - 0.02);
+    g.add(m);
+  }
+  const top = new THREE.Mesh(track(new THREE.BoxGeometry(p1 - p0 + 0.24, 0.1, 0.04)), hz);
+  top.position.set(laneX, portalH + 0.05, s.cz - s.l / 2 - 0.02);
+  g.add(top);
+  return g;
+}
+
 // ---------------------------------------------------------------------------
 // Buildings: one merged mesh per material (storefront, facade, trim, roof)
 // ---------------------------------------------------------------------------
@@ -442,7 +503,7 @@ function hash(n: number) {
   return x - Math.floor(x);
 }
 
-function buildBuildings(list: Extract<Decor, { type: 'building' }>[], track: Track): THREE.Group {
+function buildBuildings(list: Extract<Decor, { type: 'building' }>[], track: Track, windowGlow: number): THREE.Group {
   const g = new THREE.Group();
   g.name = 'buildings';
   const facades = new Map<number, { store: QuadSoup; upper: QuadSoup }>();
@@ -484,7 +545,8 @@ function buildBuildings(list: Extract<Decor, { type: 'building' }>[], track: Tra
     g.add(mesh);
   };
   for (const [color, f] of facades) {
-    add(f.store, new THREE.MeshStandardMaterial({ map: storefrontTexture(color), roughness: 0.55, metalness: 0.1 }));
+    // Shop windows lit from inside (stronger on overcast days and at dusk).
+    add(f.store, new THREE.MeshStandardMaterial({ map: storefrontTexture(color), emissiveMap: storefrontGlowTexture(), emissive: 0xffffff, emissiveIntensity: windowGlow, roughness: 0.55, metalness: 0.1 }));
     add(f.upper, new THREE.MeshStandardMaterial({ map: facadeTexture(color), roughness: 0.85 }));
   }
   add(trim, new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0xe4e0d6, roughness: 0.9 }));

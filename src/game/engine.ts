@@ -4,6 +4,7 @@
 // captured to an .mp4/.webm file live (REC) or from a replay (src/video/*).
 
 import { FIXED_DT, GEARS, localToWorld, type Gear } from '../physics/ackermann';
+import { vehicleFootprint, type Vec2 } from '../physics/collision';
 import { beepPeriod, PDC_RANGE } from '../physics/sensors';
 import { buildScenario, getScenario, type BuiltScenario, type ScenarioDef } from '../levels/scenarios';
 import { bodyCenterOffset, steeringRatio, VEHICLES, type VehicleId } from '../levels/vehicles';
@@ -60,6 +61,8 @@ export interface HudState {
   gear: Gear;
   steerDeg: number;
   roadDeg: number;
+  /** Brake applied by the driver (the mobile gear badge reads BRAKE). */
+  holding: boolean;
   pdc: number[];
   bill: number;
   repairs: RepairItem[];
@@ -72,7 +75,10 @@ export interface HudState {
   toast: { text: string; kind: 'info' | 'warn' | 'bad' | 'good'; id: number } | null;
   guide: { index: number; total: number; title: string; detail: string; live: string } | null;
   demo: { status: DemoStatus; t: number; duration: number; speed: number; label: string; reason?: string; shifts: number };
+  /** A car is slowing or waiting because of the player (null otherwise). */
   traffic: { waiting: boolean; patience: number } | null;
+  /** Ambient traffic switched on (persisted). */
+  trafficOn: boolean;
   result: (GradeResult & { practice: boolean; snapshot?: string }) | null;
   diagnostic: string | null;
   insets: InsetRect[];
@@ -92,6 +98,15 @@ const GRADE_COLORS: Record<string, string> = { S: '#ffcc33', A: '#34c759', B: '#
 const EXPORT_END_HOLD = 1.8;
 
 const BEST_KEY = 'parking-sim:best:v1';
+const TRAFFIC_KEY = 'parking-sim:traffic';
+
+function loadTrafficOn() {
+  try {
+    return localStorage.getItem(TRAFFIC_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
 
 function loadBest(): Record<string, BestRecord> {
   try {
@@ -145,13 +160,13 @@ export class Engine {
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new SceneManager(canvas);
     this.scene.onVehicleSource = (src) => this.store?.set({ vehicleSource: src });
-    this.input = new InputManager((a) => this.onAction(a));
+    this.input = new InputManager((a) => this.onAction(a), () => this.vehicleSpec);
     this.store = new Store<HudState>({
       mode: 'learn', scenarioId: 'suburban-parallel', vehicleId: 'sedan', vehicleSource: 'procedural',
-      speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
+      speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, holding: false, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
       camera: 'top', overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
-      traffic: null, result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
+      traffic: null, trafficOn: loadTrafficOn(), result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
       replay: null, lastReplay: null, rec: null,
       video: { aspect: 'landscape', overlay: true, unsupported: typeof window === 'undefined' ? null : videoUnsupportedReason() },
     });
@@ -206,9 +221,9 @@ export class Engine {
     if (r && (r.scenarioId !== scenarioId || r.vehicleId !== vid || r.mode !== mode)) this.lastReplay = null;
     this.def = def;
     this.built = buildScenario(def, vid);
-    this.sim = new Simulation(this.built, mode === 'challenge');
-    this.scene.setScenario(this.built, true);
     const st = this.store.get();
+    this.sim = new Simulation(this.built, st.trafficOn);
+    this.scene.setScenario(this.built, true);
     const sameLevel = st.scenarioId === scenarioId && st.mode === mode;
     const camera: CameraMode = sameLevel ? st.camera : mode === 'learn' ? 'top' : 'chase';
     this.scene.setCamera(camera);
@@ -217,7 +232,7 @@ export class Engine {
     this.finished = false;
     this.backupManual = null;
     this.acc = 0;
-    this.recorder = new ReplayRecorder({ scenarioId, vehicleId: vid, mode, traffic: mode === 'challenge' });
+    this.recorder = new ReplayRecorder({ scenarioId, vehicleId: vid, mode, trafficOn: st.trafficOn });
     const demoKeep = sameLevel && st.vehicleId === vid && this.demoPlan?.found;
     if (!demoKeep) this.demoPlan = null;
     this.store.set({
@@ -273,6 +288,9 @@ export class Engine {
       case 'mute':
         this.setMuted(!st.muted);
         break;
+      case 'traffic':
+        this.setTraffic(!st.trafficOn);
+        break;
       case 'demo':
         if (st.mode === 'learn') this.toggleDemo();
         break;
@@ -289,6 +307,12 @@ export class Engine {
     if (r.ok && gear !== 'R' && this.backupManual === true) this.backupManual = null;
   }
 
+  /** The UI switched between the desktop HUD and the mobile (dual-stick) HUD. */
+  setCompactUi(compact: boolean, sticks: boolean) {
+    this.scene.cameras.compact = compact;
+    if (sticks !== this.input.sticks.enabled) this.input.setSticks(sticks);
+  }
+
   setCamera(c: CameraMode) {
     this.scene.setCamera(c);
     this.store.set({ camera: c });
@@ -297,6 +321,18 @@ export class Engine {
   setOverlays(on: boolean) {
     this.scene.overlays?.setLearnVisible(on && this.store.get().mode === 'learn');
     this.store.set({ overlays: on });
+  }
+
+  /** Traffic on/off, live: off clears the road at once, on resumes the spawn schedule. */
+  setTraffic(on: boolean) {
+    try {
+      localStorage.setItem(TRAFFIC_KEY, on ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    this.store.set({ trafficOn: on, traffic: on ? this.store.get().traffic : null });
+    if (!this.player) this.sim.traffic?.setEnabled(on);
+    this.toast(on ? 'Traffic on' : 'Traffic off — empty streets for practice', 'info', 1.6);
   }
 
   setMuted(m: boolean) {
@@ -407,8 +443,12 @@ export class Engine {
     // Fresh car at the plan's first frame; same physics state object as manual driving.
     const st = this.store.get();
     this.endAttempt();
-    this.sim = new Simulation(this.built, false);
-    this.recorder = new ReplayRecorder({ scenarioId: st.scenarioId, vehicleId: st.vehicleId, mode: st.mode, traffic: false });
+    this.sim = new Simulation(this.built, st.trafficOn);
+    // The scripted demo car can't yield, so traffic queues before the stretch its path crosses (other lanes flow).
+    const plan = this.demoPlan;
+    const polys = plan.frames.filter((_, i) => i % 6 === 0).map((f) => vehicleFootprint(this.built.spec, f, 0.8));
+    this.sim.traffic?.holdForDemo(polys);
+    this.recorder = new ReplayRecorder({ scenarioId: st.scenarioId, vehicleId: st.vehicleId, mode: st.mode, trafficOn: st.trafficOn });
     this.finished = false;
     this.demoT = 0;
     const f0 = this.demoPlan.frames[0];
@@ -449,6 +489,7 @@ export class Engine {
   stopDemo(takeOver: boolean) {
     const st = this.store.get();
     if (takeOver) this.sim.state.v = 0;
+    this.sim.traffic?.resumeLanes();
     this.store.set({ demo: { ...st.demo, status: this.demoPlan ? 'ready' : 'idle', t: 0 } });
     if (takeOver) this.toast('You have control', 'info', 1.5);
   }
@@ -490,7 +531,7 @@ export class Engine {
     this.sfx.unlock();
     if (this.isDemoActive()) this.stopDemo(false);
     this.resultBeforeReplay = this.store.get().result;
-    this.player = new ReplayPlayer(rep, new Simulation(this.built, rep.traffic));
+    this.player = new ReplayPlayer(rep, new Simulation(this.built, false));
     this.player.apply();
     this.showTrail();
     this.store.set({ result: null, diagnostic: null, replay: this.replayHud() });
@@ -570,10 +611,7 @@ export class Engine {
         if (e.kind === 'curb' && e.point) this.scene.burst(e.point, 0.12, { x: 0, z: 0 }, 1);
         break;
       case 'horn':
-        this.sfx.horn(!!e.long);
-        break;
-      case 'flash':
-        this.scene.flashNpc(this.player?.sim.time ?? 0);
+        this.sfx.horn(!!e.long, this.hornGain(e.at));
         break;
     }
   }
@@ -718,7 +756,12 @@ export class Engine {
       this.demoT = Math.min(this.demoPlan.duration, this.demoT + step);
       const f = sampleDemo(this.demoPlan, this.demoT);
       if (f) {
-        sim.time += step;
+        // Traffic keeps moving (and yielding) around the demo car in fixed steps.
+        const n = Math.max(1, Math.ceil(step / FIXED_DT - 1e-6));
+        for (let i = 0; i < n; i++) {
+          sim.time += step / n;
+          sim.stepTraffic(step / n);
+        }
         sim.applyDemoFrame(f, step);
       }
       label = this.demoPlan.legs.find((l) => this.demoT >= l.t0 && this.demoT < l.t1)?.label ?? label;
@@ -759,10 +802,7 @@ export class Engine {
           if (st.mode === 'learn') this.store.set({ diagnostic: e.explanation });
           break;
         case 'horn':
-          this.sfx.horn(e.long);
-          break;
-        case 'flash':
-          this.scene.flashNpc(sim.time);
+          this.sfx.horn(e.long, this.hornGain(e.at));
           break;
       }
     }
@@ -775,7 +815,7 @@ export class Engine {
     const backup = this.backupManual ?? sim.state.gear === 'R';
     const focus = st.mode === 'learn' ? { x: this.built.layout.target.cx, z: this.built.layout.target.cz } : undefined;
     const brake = player ? player.brakeLight : this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P');
-    this.scene.update(sim, dt, { brake, backup, focus });
+    this.scene.update(sim, dt, { brake, backup, focus, bill: player ? player.bill : sim.bill });
     this.scene.render(now / 1000);
     // Copy the frame into the video while the WebGL drawing buffer is still valid.
     if (this.exporter) this.exporter.drawFrame(this.scene.screenX(sim.bodyCenter()));
@@ -796,6 +836,7 @@ export class Engine {
         speedKmh: Math.abs(sim.state.v) * 3.6,
         gear: sim.state.gear,
         steerDeg: (sim.state.steerWheel * 180) / Math.PI,
+        holding: player ? player.brakeLight : this.input.holding,
         roadDeg: ((sim.state.steerWheel / steeringRatio(sim.spec)) * 180) / Math.PI,
         pdc: sim.pdc.map((d) => (d < PDC_RANGE ? d : Infinity)),
         bill: player ? player.bill : sim.bill,
@@ -804,7 +845,7 @@ export class Engine {
         shifts: player ? player.shifts : sim.shifts,
         backup,
         insets: this.scene.cameras.insets,
-        traffic: !player && sim.traffic && sim.traffic.active ? { waiting: sim.traffic.waiting, patience: sim.traffic.patience } : null,
+        traffic: !player ? (sim.traffic?.hud() ?? null) : null,
         replay: player ? this.replayHud() : null,
         rec: this.exporter
           ? { kind: this.exportKind === 'live' ? 'live' : 'export', t: this.exporter.elapsed, total: this.exportKind === 'replay' && player ? player.duration : 0 }
@@ -819,6 +860,13 @@ export class Engine {
         fps: this.fpsAcc.fps,
       });
     }
+  }
+
+  /** Horn loudness by distance from the player's car (the listener). */
+  private hornGain(at?: Vec2) {
+    if (!at) return 1;
+    const c = (this.player?.sim ?? this.sim).bodyCenter();
+    return Math.min(1, 1 / (1 + Math.max(0, Math.hypot(at.x - c.x, at.z - c.z) - 4) / 10));
   }
 
   get vehicleSpec() {

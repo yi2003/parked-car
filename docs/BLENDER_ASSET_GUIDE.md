@@ -2,7 +2,8 @@
 
 The app ships one Draco `.glb` per vehicle in `public/models/vehicles/`
 (`hatchback`, `sedan`, `suv`, `pickup`, plus `coupe`, used for the "luxury"
-parked cars). They are modelled in Blender by a script, so they can be rebuilt
+parked cars), each with a `<id>.lod.glb` background copy for parked and
+passing cars. They are modelled in Blender by a script, so they can be rebuilt
 exactly:
 
 ```
@@ -16,15 +17,18 @@ BLENDER=/path/to/blender npm run build:vehicles -- sedan # one
 (nodes, wheel positions, unrotated wheel/steer nodes, materials, generator,
 500 KB budget) and fails the build on any problem. What the Blender script does:
 
-- **Body:** a closed lofted shell (superellipse sections, plan-view nose/tail
-  curves, crown line, tumblehome). Exact **Boolean** modifiers cut the cabin
+- **Body:** a closed lofted shell of designed cross-sections (flat floor,
+  tucked rocker, character line, tumblehome, tight shoulder, crowned hood and
+  deck), wheel-arch haunches and plan-view nose/tail curves. Exact **Boolean** modifiers cut the cabin
   opening (its walls become door cards and floor), add wheel tubs and cut the
   wheel arches (their walls become the well liners). A **Bevel** rounds the cut
   edges, and a **Data Transfer** of custom normals from the uncut skin keeps the
   paint reflections smooth across the cuts.
 - **Greenhouse:** lofted window frame given real thickness with **Solidify**
   (headliner on the inside), plus separate glass panes.
-- **Details:** lamps, grille, chrome bars, plates, door shut lines, handles,
+- **Details:** lamp units with depth (reflector housing, LED light guides,
+  projector lenses and a clear domed cover, wrapping round the body corners),
+  a recessed slatted grille with surround, plates, door shut lines, handles,
   rocker cladding (bisected along an exact line) and wheel-arch flares that
   follow the body surface. Plate text is extruded Blender font geometry.
 - **Wheels:** lathed tyre with shoulders and tread grooves, a rim face with
@@ -32,6 +36,11 @@ BLENDER=/path/to/blender npm run build:vehicles -- sedan # one
   One mesh is shared by all four wheels.
 - **Cabin:** bevelled dash, binnacle, gauges, screen, vents, seats, steering
   column and wheel, interior mirror, and all camera Empties.
+- **LOD:** after the full export, the script deletes the cabin meshes (the
+  `interior` and `steering_wheel` Empties stay) and adds a mirrored **Decimate**
+  (collapse) and **Weighted Normal** pair to every dense mesh. It then exports
+  `<id>.lod.glb`, about 20k triangles against 64–74k. Parked cars (instanced)
+  and traffic cars use it, and fall back to the full file when it is missing.
 
 The script models directly in glTF axes (+Y up, +Z forward) and exports with
 *+Y Up* **off**, so coordinates are written unchanged. To edit a car by hand,
@@ -43,8 +52,10 @@ versions (`src/assets/carBuilder.ts`), which are also the runtime fallback.
 
 To use a Blender model instead, export it to `public/models/vehicles/<id>.glb`
 following this contract. It replaces the generated car everywhere: the player's
-car, the traffic NPC and the parked cars (which are instanced from the same
-file with per-car paint). No code changes.
+car, the traffic cars and the parked cars (which are instanced from the same
+file with per-car paint). No code changes. A hand-made `<id>.lod.glb` that
+follows the same contract is optional; without one, background cars use the
+full model.
 
 If the file is missing, still loading, or breaks the contract, the app keeps
 the procedural model and logs the reason in the console
@@ -67,7 +78,7 @@ yours is active.
 | sedan | 4.88 × 1.84 | 2.82 | 1.58 | 0.98 / 1.08 | 0.33 |
 | suv | 4.75 × 1.92 | 2.89 | 1.64 | 0.92 / 0.94 | 0.36 |
 | pickup | 5.89 × 2.03 | 3.69 | 1.72 | 0.99 / 1.21 | 0.40 |
-| coupe (NPC only) | see `MODEL_SPECS` in `src/levels/vehicles.ts` | | | | |
+| coupe (parked cars only) | see `MODEL_SPECS` in `src/levels/vehicles.ts` | | | | |
 
 Collision uses the metric spec (chamfered footprint), not your mesh. Keep the
 body within the length × width box.
@@ -102,7 +113,7 @@ body within the length × width box.
   camera Empties get sensible defaults from the vehicle spec.
 - `steering_wheel` may sit anywhere under `body` (the generated cars nest it in
   `interior → steering_column` so the column rake carries it).
-- Name the car-paint material **`paint`**. Each rig gets its own clone of it, so NPC
+- Name the car-paint material **`paint`**. Each rig gets its own clone of it, so traffic
   and parked cars can be recolored; parked-car instancing tints it per instance.
 - Use one material per light group with **Emission** enabled. The loader clones
   light materials and drives `emissiveIntensity` itself: brake = brake pedal,
@@ -119,7 +130,7 @@ body within the length × width box.
 - [ ] Data → Mesh: Apply Modifiers, UVs, Normals; Materials: Export
 - [ ] Data → Compression: **Draco on** (level 6, position 14 bits, normal 10, UV 12)
 - [ ] Animation: off (the engine animates the named nodes)
-- [ ] Target **≤ 500 KB** per vehicle (the shipped cars: 52–61k triangles, ~150 KB), shared Principled BSDF
+- [ ] Target **≤ 500 KB** per vehicle (the shipped cars: 64–74k triangles, ~175–185 KB), shared Principled BSDF
       materials (matte trim, metallic paint, glass with Alpha Blend), 1k textures at most.
 
 The Draco decoder ships in `public/draco/` (copied from three.js by `npm install`),

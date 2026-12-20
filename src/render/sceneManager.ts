@@ -1,14 +1,15 @@
 // Three.js scene owner: renderer, lighting + image-based reflections per
 // scenario mood, procedural environment, player vehicle rig (.glb, with a
-// procedural fallback hot-swapped when the file arrives), traffic NPC, Learn
-// overlays and the camera rig. Everything is disposed on level reset.
+// procedural fallback hot-swapped when the file arrives), ambient traffic,
+// Learn overlays and the camera rig. Everything is disposed on level reset.
 
 import * as THREE from 'three';
 import type { BuiltScenario, Lighting } from '../levels/scenarios';
-import { bodyCenterOffset, VEHICLES, type VehicleSpec } from '../levels/vehicles';
-import { applyVehicleState, disposeObject, loadVehicle, makeRig, type VehicleRig } from '../assets/vehicleLoader';
-import { localToWorld } from '../physics/ackermann';
+import type { VehicleSpec } from '../levels/vehicles';
+import { applyVehicleState, disposeObject, loadVehicle, type VehicleRig } from '../assets/vehicleLoader';
+import { Cockpit } from './cockpit/cockpit';
 import type { Vec2 } from '../physics/collision';
+import { TrafficRenderer } from './trafficRenderer';
 import type { Simulation } from '../game/simulation';
 import { buildEnvironment, contactShadows, type Environment } from './environment';
 import { disposeEnvironmentMaps, environmentMap } from './envMap';
@@ -35,6 +36,20 @@ const MOODS: Record<Lighting, Mood> = {
   garage: { sky: 0x0d0f12, fog: [14, 48], hemi: [0x9aa6b8, 0x2a2826, 0.22], sun: 0.45, sunColor: 0xdfe8ff, sunDir: [0.2, 1, 0.1], exposure: 1.1, headlights: 2.6, env: 1.0 },
 };
 
+const coarsePointer = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+
+/**
+ * Device-pixel-ratio cap: 2 on desktops and capable phones, 1.5 on small or
+ * low-end touch devices (few cores / little memory) so phones hold 45–60 fps.
+ */
+function pixelRatioCap() {
+  const dpr = window.devicePixelRatio || 1;
+  if (!coarsePointer() && Math.min(window.innerWidth, window.innerHeight) >= 600) return Math.min(dpr, 2);
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const lowEnd = (nav.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
+  return Math.min(dpr, lowEnd ? 1.5 : 2);
+}
+
 export class SceneManager {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -45,10 +60,12 @@ export class SceneManager {
   private moodObjs: THREE.Object3D[] = [];
   private sun: THREE.DirectionalLight | null = null;
   private headSpot: THREE.SpotLight | null = null;
-  private npcRig: VehicleRig | null = null;
+  private traffic: TrafficRenderer | null = null;
+  /** Detailed driver's-view interior of the player's car. */
+  cockpit: Cockpit | null = null;
+  private cockpitOpts = { level: '', lighting: 'day' as Lighting };
   private spec: VehicleSpec | null = null;
   private mood: Mood = MOODS.day;
-  private flashUntil = 0;
   private playerShadow: THREE.InstancedMesh | null = null;
   private shadowDisposables: { dispose(): void }[] = [];
   private vehicleToken = 0;
@@ -56,8 +73,7 @@ export class SceneManager {
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
-    const mobile = Math.min(window.innerWidth, window.innerHeight) < 600;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
+    this.renderer.setPixelRatio(pixelRatioCap());
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.shadowMap.enabled = true;
@@ -68,13 +84,14 @@ export class SceneManager {
   }
 
   get isMobile() {
-    return this.canvas.clientWidth < 720;
+    return this.canvas.clientWidth < 720 || coarsePointer();
   }
 
   setScenario(built: BuiltScenario, showTarget: boolean) {
     this.clearScenario();
     const L = built.layout;
     this.mood = MOODS[L.lighting];
+    this.cockpitOpts = { level: built.def.name, lighting: L.lighting };
     this.scene.background = new THREE.Color(this.mood.sky);
     this.scene.fog = new THREE.Fog(this.mood.sky, this.mood.fog[0], this.mood.fog[1]);
     this.renderer.toneMappingExposure = this.mood.exposure;
@@ -119,19 +136,16 @@ export class SceneManager {
     this.overlays = new Overlays(built.spec, L.target, showTarget);
     this.scene.add(this.overlays.group);
     this.cameras.ceiling = L.ceiling;
+    this.cameras.keepOut = this.env.keepOut;
+    // Orbit opens on the road side of a street (not inside the buildings).
+    this.cameras.orbitSide = L.target.curb ? Math.sign(L.target.curb.n.x) || 1 : 1;
     this.setVehicle(built.spec);
 
     // Soft contact shadow that follows the player's car.
     this.playerShadow = contactShadows([new THREE.Matrix4()], (x) => (this.shadowDisposables.push(x), x));
     this.scene.add(this.playerShadow);
 
-    if (L.traffic) {
-      const npcSpec = VEHICLES.sedan;
-      this.npcRig = makeRig(npcSpec, 0x4f6d8a);
-      this.npcRig.root.scale.set(1.82 / npcSpec.width, 1, 4.6 / npcSpec.length);
-      this.npcRig.root.visible = false;
-      this.scene.add(this.npcRig.root);
-    }
+    if (L.traffic) this.traffic = new TrafficRenderer(this.scene, () => this.mood.headlights);
   }
 
   private setVehicle(spec: VehicleSpec) {
@@ -148,6 +162,12 @@ export class SceneManager {
       }
       if (this.headSpot) this.headSpot.removeFromParent();
       this.rig = rig;
+      this.cockpit = null;
+      try {
+        this.cockpit = new Cockpit(rig, spec, this.cockpitOpts);
+      } catch (err) {
+        console.warn('Cockpit build failed; keeping the simple cabin', err);
+      }
       this.scene.add(rig.root);
       if (this.mood.headlights > 1) {
         const spot = new THREE.SpotLight(0xfff1d8, 30, 26, 0.55, 0.5, 1.2);
@@ -180,11 +200,9 @@ export class SceneManager {
       disposeObject(this.rig.root);
       this.rig = null;
     }
-    if (this.npcRig) {
-      this.scene.remove(this.npcRig.root);
-      disposeObject(this.npcRig.root);
-      this.npcRig = null;
-    }
+    this.cockpit = null;
+    this.traffic?.dispose();
+    this.traffic = null;
     this.headSpot = null;
     if (this.playerShadow) {
       this.scene.remove(this.playerShadow);
@@ -195,10 +213,6 @@ export class SceneManager {
     this.shadowDisposables = [];
   }
 
-  flashNpc(time: number) {
-    this.flashUntil = time + 0.7;
-  }
-
   burst(point: Vec2, height: number, normal: Vec2, strength: number) {
     this.overlays?.burst(point, height, normal, strength);
   }
@@ -207,7 +221,7 @@ export class SceneManager {
     this.cameras.setMode(mode, this.rig);
   }
 
-  update(sim: Simulation, dt: number, opts: { brake: boolean; backup: boolean; focus?: Vec2 }) {
+  update(sim: Simulation, dt: number, opts: { brake: boolean; backup: boolean; focus?: Vec2; bill?: number }) {
     if (!this.rig || !this.spec) return;
     const s = sim.state;
     applyVehicleState(this.rig, this.spec, s, sim.susp, {
@@ -216,23 +230,13 @@ export class SceneManager {
       headIntensity: this.mood.headlights,
     });
 
-    // Traffic NPC.
-    if (this.npcRig) {
-      const npc = sim.traffic;
-      const on = !!npc && npc.active;
-      this.npcRig.root.visible = on;
-      if (npc && on) {
-        const p = npc.pose;
-        const c = bodyCenterOffset(VEHICLES.sedan) * (4.6 / VEHICLES.sedan.length);
-        const rear = localToWorld(p, 0, -c);
-        this.npcRig.root.position.set(rear.x, 0, rear.z);
-        this.npcRig.root.rotation.y = p.heading;
-        for (let i = 0; i < 4; i++) this.npcRig.wheels[i].rotation.x += (npc.v * dt) / VEHICLES.sedan.wheelRadius;
-        const flash = sim.time < this.flashUntil && Math.floor((this.flashUntil - sim.time) * 6) % 2 === 0;
-        for (const m of this.npcRig.lights.head) m.emissiveIntensity = flash ? 6 : this.mood.headlights;
-        for (const m of this.npcRig.lights.brake) m.emissiveIntensity = npc.v < 0.5 ? 3 : 0.35;
-      }
-    }
+    this.cockpit?.update(
+      { v: s.v, gear: s.gear, steerWheel: s.steerWheel, throttle: sim.input.throttle, brake: sim.input.brake, pdc: sim.pdc, bill: opts.bill ?? sim.bill, time: sim.time },
+      dt,
+      performance.now() / 1000,
+      this.cameras.mode === 'cockpit',
+    );
+    this.traffic?.update(sim.traffic?.cars ?? [], dt);
 
     const center = new THREE.Vector3();
     const bc = sim.bodyCenter();

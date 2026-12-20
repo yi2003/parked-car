@@ -1,6 +1,6 @@
 // Fixed-step simulation: driver input → steering → drivetrain → arc pose
 // update → SAT collision response (curbs vs hard obstacles) → damage, PDC,
-// suspension and traffic pressure. Pure logic, no rendering.
+// suspension and ambient traffic (src/game/traffic.ts). Pure logic, no rendering.
 
 import {
   advanceVehicle,
@@ -24,28 +24,24 @@ import {
   type VehicleState,
 } from '../physics/ackermann';
 import {
-  aabbOf,
   checkVehicle,
-  orientedRect,
-  satCollide,
   vehicleFootprint,
   WHEEL_NAMES,
   type CollisionWorld,
-  type Obstacle,
   type Vec2,
 } from '../physics/collision';
 import { computePdc } from '../physics/sensors';
 import { REPAIR_COSTS, type BuiltScenario } from '../levels/scenarios';
 import { bodyCenterOffset, type VehicleSpec } from '../levels/vehicles';
 import type { DemoFrame } from '../learn/demoSolver';
+import { TrafficSystem } from './traffic';
 
 export type SimEvent =
   | { type: 'shift'; gear: Gear }
   | { type: 'interlock'; reason: string }
   | { type: 'curb'; soft: boolean; speedKmh: number; point: Vec2; wheel: number }
   | { type: 'crash'; speedKmh: number; point: Vec2; normal: Vec2; label: string; cost: number; explanation: string }
-  | { type: 'horn'; long: boolean }
-  | { type: 'flash' };
+  | { type: 'horn'; long: boolean; at?: Vec2 };
 
 export interface RepairItem {
   label: string;
@@ -59,97 +55,6 @@ export interface ContactMarker {
   t: number;
   kind: 'curb' | 'hard';
   explanation: string;
-}
-
-// ---------------------------------------------------------------------------
-// Traffic pressure NPC
-// ---------------------------------------------------------------------------
-
-export class TrafficCar {
-  s = 0;
-  v = 0;
-  patience = 1;
-  active = false;
-  gone = false;
-  waiting = false;
-  angry = false;
-  readonly length = 4.6;
-  readonly width = 1.82;
-  private dir: Vec2;
-  private total: number;
-  private lastFlash = 0;
-  private lastHorn = 0;
-  readonly obstacle: Obstacle;
-
-  constructor(private lane: { from: Vec2; to: Vec2; halfWidth: number; delay: number }) {
-    const dx = lane.to.x - lane.from.x;
-    const dz = lane.to.z - lane.from.z;
-    this.total = Math.hypot(dx, dz);
-    this.dir = { x: dx / this.total, z: dz / this.total };
-    this.obstacle = { id: 'npc', kind: 'npc', label: 'Waiting commuter car', poly: [], height: 1.48, cost: REPAIR_COSTS.npc, aabb: aabbOf([{ x: 1e6, z: 1e6 }]) };
-  }
-
-  get heading() {
-    return Math.atan2(this.dir.x, this.dir.z);
-  }
-
-  /** Center pose of the NPC body. */
-  get pose(): Pose {
-    return { x: this.lane.from.x + this.dir.x * this.s, z: this.lane.from.z + this.dir.z * this.s, heading: this.heading };
-  }
-
-  step(t: number, dt: number, player: Vec2[], events: SimEvent[]) {
-    if (this.gone) return;
-    if (!this.active) {
-      if (t < this.lane.delay) return;
-      this.active = true;
-      this.s = 0;
-      this.v = 6;
-    }
-    // Look ahead for the player inside the lane corridor.
-    const front = this.s + this.length / 2;
-    const look = 14;
-    const c = this.pose;
-    const ahead = localToWorld(c, 0, this.length / 2 + look / 2);
-    const corridor = orientedRect(ahead.x, ahead.z, this.heading, this.lane.halfWidth * 2, look);
-    let stopAt = Infinity;
-    if (satCollide(corridor, player)) {
-      let nearest = Infinity;
-      for (const p of player) {
-        const along = (p.x - this.lane.from.x) * this.dir.x + (p.z - this.lane.from.z) * this.dir.z;
-        const lat = Math.abs((p.x - this.lane.from.x) * -this.dir.z + (p.z - this.lane.from.z) * this.dir.x);
-        if (along > front - 0.5 && lat < this.lane.halfWidth + 0.6) nearest = Math.min(nearest, along);
-      }
-      if (isFinite(nearest)) stopAt = nearest - 2.6;
-    }
-    const cruise = 6.5;
-    const gap = stopAt - front;
-    let targetV = cruise;
-    if (isFinite(gap)) targetV = Math.max(0, Math.min(cruise, Math.sqrt(Math.max(0, 2 * 3 * gap))));
-    this.v += Math.max(-4 * dt, Math.min(2 * dt, targetV - this.v));
-    if (gap < 0.05 && this.v < 0.3) this.v = 0;
-    this.s += this.v * dt;
-    this.waiting = this.v < 0.2 && isFinite(gap);
-    if (this.waiting) {
-      this.patience = Math.max(0, this.patience - dt / 15);
-      if (this.patience < 0.6 && t - this.lastFlash > 2.2) {
-        this.lastFlash = t;
-        events.push({ type: 'flash' });
-      }
-      if (this.patience < 0.35 && t - this.lastHorn > (this.patience <= 0 ? 1.3 : 2.6)) {
-        this.lastHorn = t;
-        events.push({ type: 'horn', long: this.patience <= 0 });
-      }
-      if (this.patience <= 0) this.angry = true;
-    }
-    if (this.s > this.total) {
-      this.gone = true;
-      this.active = false;
-    }
-    const pose = this.pose;
-    this.obstacle.poly = this.active ? orientedRect(pose.x, pose.z, pose.heading, this.width, this.length, 0.22) : [];
-    this.obstacle.aabb = this.active ? aabbOf(this.obstacle.poly) : aabbOf([{ x: 1e6, z: 1e6 }]);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -204,7 +109,8 @@ export class Simulation {
   pdc: number[] = new Array(8).fill(Infinity);
   steerRate = 0;
   accel = 0;
-  traffic: TrafficCar | null;
+  /** Ambient traffic, when the level has lanes (present even while switched off). */
+  readonly traffic: TrafficSystem | null;
   events: SimEvent[] = [];
   private lastContact = new Map<string, number>();
   private world: CollisionWorld;
@@ -212,8 +118,9 @@ export class Simulation {
 
   constructor(readonly built: BuiltScenario, readonly trafficEnabled: boolean) {
     this.state = createVehicleState(built.layout.start, 'D');
-    this.traffic = trafficEnabled && built.layout.traffic ? new TrafficCar(built.layout.traffic) : null;
-    this.world = { obstacles: this.traffic ? [...built.obstacles, this.traffic.obstacle] : built.obstacles, curbs: built.curbs };
+    const L = built.layout;
+    this.traffic = L.traffic ? new TrafficSystem(L.traffic, L.target, vehicleFootprint(built.spec, L.start), trafficEnabled) : null;
+    this.world = { obstacles: this.traffic ? [...built.obstacles, ...this.traffic.obstacles] : built.obstacles, curbs: built.curbs };
   }
 
   get spec() {
@@ -253,13 +160,18 @@ export class Simulation {
     const aLat = s.v * s.v * (Math.tan(this.delta) / spec.wheelbase);
     this.susp.update(this.accel, aLat, dt);
 
-    if (this.traffic) this.traffic.step(this.time, dt, vehicleFootprint(spec, s), this.events);
+    this.stepTraffic(dt);
     this.pdcTimer -= dt;
     if (this.pdcTimer <= 0) {
       this.pdcTimer = 1 / 20;
       this.pdc = computePdc(spec, s, this.world.obstacles);
     }
     this.markers = this.markers.filter((m) => this.time - m.t < 12);
+  }
+
+  /** Advance the traffic around the player's current pose (also used while the Auto-Demo drives). */
+  stepTraffic(dt: number) {
+    this.traffic?.step(this.time, dt, { poly: vehicleFootprint(this.spec, this.state), v: this.state.v }, this.events);
   }
 
   private resolveContacts(prev: Pose, prevContacts: ReturnType<typeof checkVehicle>, dt: number) {
@@ -381,7 +293,7 @@ function describeDamage(kind: string, label: string, kmh: number) {
     case 'luxury':
       return `Luxury sports car ${sev} (paint + sensor)`;
     case 'npc':
-      return `Waiting commuter car ${sev}`;
+      return `${label} ${sev} (traffic)`;
     case 'car':
       return `Adjacent commuter car ${sev}`;
     default:

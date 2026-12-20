@@ -1,1 +1,1 @@
-Modelled in Blender by `npm run build:vehicles` (scripts/blender/build_vehicles.py): hatchback, sedan, suv, pickup, coupe. Replace any <id>.glb with your own Blender export that follows docs/BLENDER_ASSET_GUIDE.md.
+Modelled in Blender by `npm run build:vehicles` (scripts/blender/build_vehicles.py): hatchback, sedan, suv, pickup, coupe, each with a decimated <id>.lod.glb for parked and traffic cars. Replace any <id>.glb with your own Blender export that follows docs/BLENDER_ASSET_GUIDE.md.

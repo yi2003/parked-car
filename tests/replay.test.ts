@@ -6,7 +6,7 @@ import { F, MAX_REPLAY_SECONDS, ReplayRecorder, STRIDE } from '../src/replay/rec
 import { ReplayPlayer } from '../src/replay/player';
 import { videoFileName, formatBytes } from '../src/video/videoExporter';
 
-const META = { scenarioId: 'pillar-trap', vehicleId: 'sedan' as const, mode: 'challenge' as const, traffic: false };
+const META = { scenarioId: 'pillar-trap', vehicleId: 'sedan' as const, mode: 'challenge' as const, trafficOn: false };
 
 /** Drive head-on into the pillar next to the target bay (same setup as the collision test). */
 function crashRun() {

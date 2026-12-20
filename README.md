@@ -25,11 +25,54 @@ npm run build
   B-pillar and mirror sightlines. Guided steps follow each maneuver. The **Auto-Demo**
   plays a solved, collision-free maneuver with play/pause, 0.5×/1×/2× and a scrubbable
   timeline. Any vehicle works in any scenario. Contacts are explained in plain driving terms.
-- **Challenge**: 8 scenarios, each with a fixed vehicle. A traffic NPC waits behind you
-  if you block the lane (patience bar, then headlight flashes, then horn). Contacts
+- **Challenge**: 8 scenarios, each with a fixed vehicle. Contacts
   add itemized repair bills. Shift to **P** inside the space to be graded S–F on
   centering, heading, curb distance, gear shifts, time and repairs. The result card
   downloads as a PNG, and best grades persist in `localStorage`.
+
+## Streets & traffic
+- **Lived-in levels**: the streets have shops with striped awnings (red/white, green/white,
+  navy/cream), lit windows and CAFE / BAKERY / BOOKS / MARKET signs. The sidewalks have café
+  tables, chairs and umbrellas, planters, benches, people, streetlamps with warm light cones,
+  bins, mailboxes, hydrants and yellow corner bollards. The road has crosswalks, red/yellow curb
+  paint, manholes, leaves and lane arrows. The mall and angled lots get a store entrance canopy,
+  cart corrals with carts, light poles, planter islands and wheel stops. Props stand only on
+  sidewalks, islands and aprons. Hydrants, bins, mailboxes and bollards are solid and go on the
+  repair bill. Props are merged per material, so they add a handful of draw calls. The chase
+  camera rises over awnings, umbrellas and tree crowns instead of clipping through them.
+- **Moving traffic** (`src/game/traffic.ts`): each level defines lanes with a path, cruise speed,
+  spawn interval and a vehicle mix (sedans, hatchbacks, SUVs, delivery vans and yellow taxis with
+  a lit roof sign). The cars are built from the same `.glb` models in their decimated `.lod.glb`
+  form. Early levels are calm (one car every 10–14 s or less often); later levels are busier.
+  Cars never spawn on you or in the target space. They look ahead along their lane, brake
+  smoothly to stop about 3 m from the next obstacle with brake lights on, and hold back before
+  the target space while you maneuver into it. Blocked by you for 2.5 s, a driver double-taps
+  the horn (muted with **M**) and flashes the headlights, at most every 5 s. Cars move on when the
+  road clears and leave at the far end. They never drive into you; backing into one is a normal
+  contact on the repair bill, not an instant fail.
+- **Traffic on/off**: the **Traffic** pill in the top bar, the mobile menu or **T**. It is on by
+  default and remembered in `localStorage`. During **Auto-Demo**, traffic queues before the
+  stretch the demo drives through and waits quietly, so the demo always finishes with $0.
+  Replays record every traffic car's pose and brake lights, and the mirrors and backup camera
+  show props and traffic.
+
+## Driver's view
+The driver camera (`C` cycles cameras) sits in a detailed cockpit built at runtime for the
+player's car and fitted to each body by ray-measuring its windshield, belt line, doors and
+A-pillars (the exterior `.glb` is untouched):
+- two-tier soft-touch dash with a stitched lip, satin trim strip, knee bolster, glovebox and
+  four louvred vents; a low anti-glare binnacle kept under the eye-to-bonnet sightline;
+- live instrument cluster (tachometer, km/h speedometer, gear, digital speed, parking-sensor
+  arcs, turn / hazard / parking-brake lamps) and an infotainment screen (clock, level, gear,
+  sensors; **REAR CAM ACTIVE** with steering-bent guides in R), redrawn at most 20 Hz;
+- 3-spoke wheel with a 12 o'clock stripe that turns with the real multi-turn steering angle,
+  column stalks, shifter with lit P R N D strip, console, seats, fabric A-pillars, visors,
+  interior mirror, door cards and wipers.
+
+Everything follows the simulation state, so the Auto-Demo and replays animate it too. Turn
+signals light automatically when the wheel is past ~170° below 15 km/h, and hazards flash for
+4 s after each new repair item. The cockpit stays under 15k triangles and about 25 draw calls
+and is hidden from the mirror and backup feeds.
 
 ## Replay & video
 - **Replay**: every attempt is recorded automatically (60 Hz keyframes, capped at the last 3 minutes).
@@ -51,8 +94,36 @@ GTA-style: `W`/`↑` drives forward, `S`/`↓` brakes, and holding `S` after the
 shifts into R and reverses (`S` is then the throttle and `W` the brake; holding `W` at a
 standstill returns to D). `Space` handbrake · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
-`C` camera · `Z/X` glance · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute.
-On touch screens: a multi-turn steering wheel, pressure-sensitive pedals and a P/R/N/D column.
+`C` camera · `Z/X` glance · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
+Gamepad: left stick X steers, right stick Y drives (up forward, centre brake, down reverse), Y cycles the camera.
+
+## Mobile
+Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-stick layout:
+- **Left thumbstick** (bottom-left): steering. It has an 8 % deadzone and a `|x|^1.35` curve, so small
+  moves give fine control and the edge is full lock. Let go and the wheel returns to centre at its
+  normal rate. The ring around the stick shows the current wheel angle.
+- **Right thumbstick** (bottom-right), one vertical axis:
+  - up: forward, throttle proportional to deflection;
+  - the centre band (|y| ≤ 0.18) or letting go: brake, then hold the car;
+  - down: reverse.
+
+  Asking for the other direction while rolling brakes to a stop first, then switches D/R by itself.
+  **P** next to it parks.
+- Each stick tracks its own `pointerId`, so both thumbs work at once. Scrolling, pinch-zoom,
+  double-tap zoom, text selection and long-press menus are all blocked.
+- **Top strip** (all buttons ≥ 44 px):
+  - left: menu, level, timer;
+  - centre: gear/speed badge (D / R / BRAKE / P) and repair bill;
+  - right: camera, guide lines (backup camera in Challenge) and restart.
+- **Menu**: everything else slides over from the left (mode, level, car, Auto-Demo, backup camera,
+  sound, replay, video, help).
+- **Screen layout**:
+  - mirrors and the backup feed stay in a band under the strip, clear of the stick corners;
+  - safe-area insets are respected;
+  - portrait shows a "Rotate for a wider view" hint.
+- **Performance**: pixel ratio capped at 2 (1.5 on ≤ 4-core / ≤ 4 GB devices), smaller non-MSAA
+  mirror targets, 1024 px shadows.
+- **Desktop testing**: the **Sticks** pill in the desktop top bar shows the sticks for mouse testing.
 
 ## Architecture
 | Module | Responsibility |
@@ -60,18 +131,21 @@ On touch screens: a multi-turn steering wheel, pressure-sensitive pedals and a P
 | `src/physics/ackermann.ts` | Exact-arc bicycle model at 60 Hz. Ackermann wheel angles, rate-limited steering (2.75–3 turns lock-to-lock, slower dry-steer, caster return only when rolling forward), P/R/N/D with creep and interlock, visual suspension spring |
 | `src/physics/collision.ts` | Chamfered-OBB footprint, convex SAT (normal, depth, contact point), tire patches vs curbs |
 | `src/physics/sensors.ts` | 8-sensor ultrasonic PDC with ray fans, zones and beep cadence |
-| `src/game/simulation.ts` | Fixed-step world: collision response (bisected stop point), curb soft-stop vs curb rash, damage billing, traffic NPC, Learn-mode diagnostics |
+| `src/game/input.ts` | Keyboard (GTA-style), on-screen stick and Gamepad API mapping to pedals/steering, with automatic D/R at a standstill |
+| `src/game/simulation.ts` | Fixed-step world: collision response (bisected stop point), curb soft-stop vs curb rash, damage billing, Learn-mode diagnostics |
+| `src/game/traffic.ts` | Ambient traffic: lane paths with rounded corners and curvature speed caps, seeded spawning, lookahead braking, hold lines, horn and flash with cooldown, Auto-Demo hold, replay puppets |
+| `src/levels/dressing.ts` | Street and lot props laid out in sidewalk bands (curbside, furniture, facade) around driveways, trees, lamps and the target space |
 | `src/game/grading.ts` | Park metrics and S/A/B/C/F grade |
 | `src/levels/vehicles.ts`, `scenarios.ts` | Metric vehicle roster, 8 procedural scenario layouts (parallel gaps scale with car length) |
 | `src/learn/demoSolver.ts` | Backward ("unparking") Hybrid A* over (x, z, θ, δ) with a Reeds–Shepp + obstacle-aware heuristic, steering-rate limits and dry-steer at gear changes; time-parameterized 60 Hz playback. Runs in a Web Worker |
 | `src/learn/guide.ts` | Step-by-step guidance state machine per maneuver |
 | `src/assets/carBuilder.ts` | Sculpted car generator (lofted superellipse body, wheel arches, greenhouse, lamps, grille, plates, multi-spoke rims, clearcoat paint, cockpit with dash, binnacle and steering wheel). Source of the shipped `.glb` files and of the procedural fallback |
 | `src/assets/vehicleLoader.ts`, `proceduralCar.ts`, `carBatches.ts` | `.glb` + Draco loader following the Blender contract (preloaded at startup), procedural fallback with the identical node hierarchy, instanced parked-car batches with per-car paint |
-| `src/render/*` | Scene and lighting moods with procedural PMREM reflection maps, procedural environments (instanced parked cars with contact shadows, wheel stops, pillars, merged buildings, instanced trees), ground overlays, camera rig (top / chase / driver / orbit + 30 Hz mirror and backup render targets) |
+| `src/render/*` | Scene and lighting moods with procedural PMREM reflection maps, procedural environments (instanced parked cars with contact shadows, wheel stops, pillars, merged buildings with backlit shop windows, instanced trees, garage ramp portal), merged street props (`props.ts`), pooled traffic rigs (`trafficRenderer.ts`), ground overlays, camera rig (top / chase / driver / orbit + 30 Hz mirror and backup render targets), driver cockpit (`cockpit/`: cabin measurement, procedural textures, geometry, live cluster / screen painters) |
 | `src/replay/*` | Attempt recorder (typed-array keyframes + timeline events), interpolating player driving a never-stepped `Simulation`, trajectory ribbon |
 | `src/video/videoExporter.ts` | MediaRecorder capture: mime negotiation, 16:9 / 9:16 composite canvas with overlay, Web Audio track, download naming |
 | `src/audio/sfx.ts` | Synthesized Web Audio: engine, gear click, tire scrub, curb thud, crunch, horn, PDC |
-| `src/ui/*` | React HUD, panels, touch controls, result card and PNG export |
+| `src/ui/*` | React HUD (desktop `App`, mobile `MobileHud`), shared `panels`, `DualSticks` thumbsticks, result card and PNG export |
 
 See [`docs/BLENDER_ASSET_GUIDE.md`](docs/BLENDER_ASSET_GUIDE.md) to add your own cars.
 

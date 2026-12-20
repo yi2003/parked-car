@@ -204,26 +204,34 @@ export class Sfx {
     this.beep(70, 0.25, 0.5 * s, 'triangle');
   }
 
-  horn(long: boolean) {
+  /** Car horn: a brief double tap ("beep-beep"), or one long blast when the driver has lost patience. */
+  horn(long: boolean, gain = 1) {
     if (!this.ctx) return;
     const ctx = this.ctx;
-    const t = ctx.currentTime;
-    const dur = long ? 1.0 : 0.38;
-    for (const f of [415, 523]) {
-      const o = ctx.createOscillator();
-      o.type = 'square';
-      o.frequency.value = f;
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
-      lp.frequency.value = 1800;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(0.07, t + 0.02);
-      g.gain.setValueAtTime(0.07, t + dur);
-      g.gain.linearRampToValueAtTime(0, t + dur + 0.05);
-      o.connect(lp).connect(g).connect(this.master!);
-      o.start(t);
-      o.stop(t + dur + 0.1);
+    const t0 = ctx.currentTime;
+    const taps: [number, number][] = long ? [[0, 0.9]] : [[0, 0.13], [0.2, 0.2]];
+    const peak = 0.075 * gain;
+    for (const [start, dur] of taps) {
+      const t = t0 + start;
+      // Two detuned square "trumpets" through a nasal band-pass, like a real twin-tone horn.
+      for (const f of [405, 508]) {
+        const o = ctx.createOscillator();
+        o.type = 'square';
+        o.frequency.setValueAtTime(f * 0.97, t);
+        o.frequency.linearRampToValueAtTime(f, t + 0.03);
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = 1100;
+        bp.Q.value = 0.9;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0, t);
+        g.gain.linearRampToValueAtTime(peak, t + 0.015);
+        g.gain.setValueAtTime(peak, t + dur);
+        g.gain.linearRampToValueAtTime(0, t + dur + 0.04);
+        o.connect(bp).connect(g).connect(this.master!);
+        o.start(t);
+        o.stop(t + dur + 0.08);
+      }
     }
   }
 
