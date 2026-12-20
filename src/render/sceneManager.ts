@@ -275,6 +275,12 @@ export class SceneManager {
     this.cameras.resize(w, h);
   }
 
+  /** Horizontal screen position (0..1) of a ground point in the active view, or null when off-screen behind. */
+  screenX(p: Vec2): number | null {
+    const v = new THREE.Vector3(p.x, 0.6, p.z).project(this.cameras.active);
+    return v.z < -1 || v.z > 1 ? null : (v.x + 1) / 2;
+  }
+
   /** Render one frame synchronously and grab it (drawing buffer is valid right after render). */
   snapshot(time: number): string {
     this.render(time);

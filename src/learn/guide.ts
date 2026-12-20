@@ -42,7 +42,7 @@ function parallelSteps(layout: ScenarioLayout, spec: VehicleSpec): GuideStep[] {
       done: (c) => Math.abs(c.dh) < 8 && c.speed < 0.3 && fromTarget(c) > spec.width + 0.4 && fromTarget(c) < spec.width + 1.9 && Math.abs(c.rel.z - spec.length / 2 - t.length / 2) < 1.2,
       live: (c) => `Side gap ${f1(fromTarget(c) - spec.width - 0.05)} m · bumper offset ${f1(c.rel.z - spec.length / 2 - t.length / 2)} m`,
     },
-    { title: 'Shift into R', detail: 'Press 2 (or tap R). Check your mirrors and the backup camera.', done: (c) => c.s.gear === 'R' },
+    { title: 'Shift into R', detail: 'Stopped: keep holding S (or press 2 / tap R). Check your mirrors and the backup camera.', done: (c) => c.s.gear === 'R' },
     {
       title: `Full lock ${curb}, reverse to about 45°`,
       detail: `Turn the wheel fully toward the curb (${curb}) and creep back. Stop when the car is ~45° to the curb — the rear car's whole front appears in your ${away} mirror.`,
@@ -88,7 +88,7 @@ function bayReverseSteps(layout: ScenarioLayout, spec: VehicleSpec): GuideStep[]
         return `Rear bumper past bay center: ${f1(along - spec.length / 2)} m`;
       },
     },
-    { title: 'Shift into R', detail: 'Press 2 (or tap R). The backup camera opens automatically.', done: (c) => c.s.gear === 'R' },
+    { title: 'Shift into R', detail: 'Stopped: keep holding S (or press 2 / tap R). The backup camera opens automatically.', done: (c) => c.s.gear === 'R' },
     {
       title: 'Full lock toward the bay, reverse slowly',
       detail: 'Wheel fully toward the bay. Watch the inside corner (pillar or neighbor) in that mirror — the rear wheels cut in.',

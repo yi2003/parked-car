@@ -23,8 +23,26 @@ npm run build
   centering, heading, curb distance, gear shifts, time and repairs. The result card
   downloads as a PNG, and best grades persist in `localStorage`.
 
+## Replay & video
+- **Replay**: every attempt is recorded automatically (60 Hz keyframes, capped at the last 3 minutes).
+  After finishing (result card → **Watch Replay**) or resetting (**Replay** in the top bar) you get a
+  playback bar: play/pause, a scrubbable timeline with red ticks for contacts (amber for soft curb
+  touches) and a green/red end marker, 0.5×/1×/2×, loop, a trajectory **Trail** (rear-axle path,
+  cyan forward / orange reverse, red dots at contacts) and any camera (**C**). Driving is paused, not
+  reset: **Exit Replay** returns to the result card or to where you were.
+- **Video**: **REC** in the top bar records the live view (press again to stop and download).
+  **Export Video** in the replay bar plays the whole attempt once at 1× with the current camera and
+  downloads it. Choose **16:9** (native canvas) or **9:16** (720×1280 crop that follows the car), and
+  toggle the **Overlay** (level title, live speed/gear/repairs, result card at the end). Files are
+  `parksim-<level>-<pass|fail|live>-<YYYYMMDD-HHMMSS>.mp4` (H.264 where the browser supports it,
+  otherwise WebM) with the game audio unless muted. Everything runs in the browser (MediaRecorder);
+  the DOM HUD and the blinking REC indicator never appear in the file.
+
 ## Controls
-`A/D` `←/→` steer · `W/S` `↑/↓` throttle/brake · `Space` hard brake · `1–4` or `Q/E` P/R/N/D ·
+GTA-style: `W`/`↑` drives forward, `S`/`↓` brakes, and holding `S` after the car stops
+shifts into R and reverses (`S` is then the throttle and `W` the brake; holding `W` at a
+standstill returns to D). `Space` handbrake · drag the mouse to look around in chase/driver
+view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
 `C` camera · `Z/X` glance · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute.
 On touch screens: a multi-turn steering wheel, pressure-sensitive pedals and a P/R/N/D column.
 
@@ -42,6 +60,8 @@ On touch screens: a multi-turn steering wheel, pressure-sensitive pedals and a P
 | `src/assets/carBuilder.ts` | Sculpted car generator (lofted superellipse body, wheel arches, greenhouse, lamps, grille, plates, multi-spoke rims, clearcoat paint, cockpit with dash, binnacle and steering wheel). Source of the shipped `.glb` files and of the procedural fallback |
 | `src/assets/vehicleLoader.ts`, `proceduralCar.ts`, `carBatches.ts` | `.glb` + Draco loader following the Blender contract (preloaded at startup), procedural fallback with the identical node hierarchy, instanced parked-car batches with per-car paint |
 | `src/render/*` | Scene and lighting moods with procedural PMREM reflection maps, procedural environments (instanced parked cars with contact shadows, wheel stops, pillars, merged buildings, instanced trees), ground overlays, camera rig (top / chase / driver / orbit + 30 Hz mirror and backup render targets) |
+| `src/replay/*` | Attempt recorder (typed-array keyframes + timeline events), interpolating player driving a never-stepped `Simulation`, trajectory ribbon |
+| `src/video/videoExporter.ts` | MediaRecorder capture: mime negotiation, 16:9 / 9:16 composite canvas with overlay, Web Audio track, download naming |
 | `src/audio/sfx.ts` | Synthesized Web Audio: engine, gear click, tire scrub, curb thud, crunch, horn, PDC |
 | `src/ui/*` | React HUD, panels, touch controls, result card and PNG export |
 

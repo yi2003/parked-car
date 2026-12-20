@@ -356,6 +356,11 @@ export class Simulation {
     this.pdc = computePdc(this.spec, s, this.world.obstacles);
   }
 
+  /** Recompute parking sensors for the current pose (used by kinematic replay). */
+  refreshPdc() {
+    this.pdc = computePdc(this.spec, this.state, this.world.obstacles);
+  }
+
   /** Body-center pose (for camera targeting and grading). */
   bodyCenter(): Vec2 {
     return localToWorld(this.state, 0, bodyCenterOffset(this.spec));

@@ -96,7 +96,19 @@ async function renderCard(r: Result, hud: HudState): Promise<string> {
   return c.toDataURL('image/png');
 }
 
-export function ResultCard({ hud, onRetry, onNext, onClose }: { hud: HudState; onRetry: () => void; onNext: (() => void) | null; onClose: () => void }) {
+export function ResultCard({
+  hud,
+  onReplay,
+  onRetry,
+  onNext,
+  onClose,
+}: {
+  hud: HudState;
+  onReplay: (() => void) | null;
+  onRetry: () => void;
+  onNext: (() => void) | null;
+  onClose: () => void;
+}) {
   const r = hud.result!;
   const download = async () => {
     const url = await renderCard(r, hud);
@@ -148,6 +160,9 @@ export function ResultCard({ hud, onRetry, onNext, onClose }: { hud: HudState; o
         <div className="result-actions">
           <button className="btn primary" onClick={onRetry}>
             Retry
+          </button>
+          <button className="btn" onClick={onReplay ?? undefined} disabled={!onReplay} title={onReplay ? 'Watch this attempt again' : 'Attempt too short to replay'}>
+            ▶ Watch Replay
           </button>
           {onNext && (
             <button className="btn" onClick={onNext}>

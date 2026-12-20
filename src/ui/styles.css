@@ -165,3 +165,39 @@ select option { background: #18222e; }
   .toast { top: 112px; font-size: 13px; white-space: normal; max-width: 92vw; text-align: center; }
   .fps { display: none; }
 }
+
+/* Replay bar */
+.replay-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); width: min(880px, calc(100% - 16px)); z-index: 6;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+.replay-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.replay-row.wrap { flex-wrap: wrap; }
+.replay-row .spacer { flex: 1; }
+.replay-badge { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 3px 8px; border-radius: 6px;
+  background: rgba(62,166,255,0.2); color: #8fd3ff; }
+.replay-bar .play { width: 38px; padding: 6px 0; }
+.replay-time { font-size: 12px; white-space: nowrap; }
+.timeline { position: relative; flex: 1; min-width: 120px; display: flex; align-items: center; height: 26px; }
+.timeline input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); position: relative; z-index: 1; }
+.ticks { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; pointer-events: none; }
+.tick { position: absolute; top: 2px; width: 3px; height: 8px; margin-left: -1.5px; border-radius: 2px; background: var(--bad); }
+.tick.soft { background: var(--warn); }
+.tick.end { width: 4px; height: 22px; top: 2px; margin-left: -2px; background: var(--muted); }
+.tick.end-pass { background: var(--good); }
+.tick.end-fail { background: var(--bad); }
+.seg.small button { padding: 4px 9px; font-size: 12px; }
+.btn.small { padding: 5px 10px; font-size: 12px; }
+.btn.danger { background: rgba(255,59,48,0.2); border-color: rgba(255,59,48,0.7); color: #ffb3ad; }
+
+/* REC */
+.rec-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: #ff3b30; vertical-align: 0; }
+.rec-btn.recording { border-color: rgba(255,59,48,0.8); background: rgba(255,59,48,0.18); }
+.rec-btn.recording .rec-dot, .rec-indicator .rec-dot { animation: blink 1s steps(2, start) infinite; }
+.rec-indicator { position: absolute; top: 64px; right: 12px; z-index: 12; padding: 5px 10px; border-radius: 8px; font-weight: 800; font-size: 12px;
+  letter-spacing: 0.06em; background: rgba(20,8,8,0.82); border: 1px solid rgba(255,59,48,0.7); color: #ffd7d3; display: flex; align-items: center; gap: 7px;
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+@keyframes blink { to { visibility: hidden; } }
+@media (max-width: 720px) {
+  .replay-bar { bottom: max(8px, env(safe-area-inset-bottom)); padding: 8px; gap: 6px; }
+  .replay-row .spacer { display: none; }
+  .rec-indicator { top: 112px; }
+}

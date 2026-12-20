@@ -77,6 +77,34 @@ export class Sfx {
     this.pdcTone = { osc: po, gain: pg };
   }
 
+  private capture: MediaStreamAudioDestinationNode | null = null;
+
+  /**
+   * A live audio track of the game's mix for video capture, or null when
+   * audio is unavailable or muted (the video is then recorded silent).
+   * Call from a user gesture so the AudioContext can start.
+   */
+  captureTrack(): MediaStreamTrack | null {
+    this.unlock();
+    if (!this.ctx || !this.master || this.muted || typeof this.ctx.createMediaStreamDestination !== 'function') return null;
+    if (!this.capture) {
+      this.capture = this.ctx.createMediaStreamDestination();
+      this.master.connect(this.capture);
+    }
+    return this.capture.stream.getAudioTracks()[0]?.clone() ?? null;
+  }
+
+  /** Detach the capture tap once no recording needs it. */
+  releaseCapture() {
+    if (!this.capture || !this.master) return;
+    try {
+      this.master.disconnect(this.capture);
+    } catch {
+      /* already disconnected */
+    }
+    this.capture = null;
+  }
+
   setMuted(m: boolean) {
     this.muted = m;
     if (this.master && this.ctx) this.master.gain.setTargetAtTime(m ? 0 : 0.55, this.ctx.currentTime, 0.05);

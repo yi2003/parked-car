@@ -7,6 +7,7 @@ import { Cluster, InsetFrames, PdcDisplay, Toast } from './widgets';
 import { TouchControls } from './TouchControls';
 import { ResultCard } from './ResultCard';
 import { Icon } from './icons';
+import { RecIndicator, ReplayControls } from './ReplayControls';
 
 const HELP_KEY = 'parking-sim:help-seen';
 
@@ -70,15 +71,23 @@ function Hud({ engine }: { engine: Engine }) {
       <TopBar engine={engine} hud={hud} onHelp={() => setHelp(true)} />
       <InsetFrames insets={hud.insets} />
       <Toast toast={hud.toast} />
-      {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={touch} /> : <ChallengePanel hud={hud} compact={touch} />}
-      <div className={`bottom-hud ${touch ? 'touch' : ''}`}>
-        <Cluster hud={hud} onShift={(g) => engine.shift(g)} />
-        <PdcDisplay pdc={hud.pdc} compact={touch} />
-      </div>
-      {touch && <TouchControls engine={engine} steerDeg={hud.steerDeg} gear={hud.gear} />}
+      {hud.rec && <RecIndicator rec={hud.rec} />}
+      {hud.replay ? (
+        <ReplayControls engine={engine} hud={hud} />
+      ) : (
+        <>
+          {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={touch} /> : <ChallengePanel hud={hud} compact={touch} />}
+          <div className={`bottom-hud ${touch ? 'touch' : ''}`}>
+            <Cluster hud={hud} onShift={(g) => engine.shift(g)} />
+            <PdcDisplay pdc={hud.pdc} compact={touch} />
+          </div>
+          {touch && <TouchControls engine={engine} steerDeg={hud.steerDeg} gear={hud.gear} />}
+        </>
+      )}
       {hud.result && (
         <ResultCard
           hud={hud}
+          onReplay={hud.lastReplay ? () => engine.watchReplay() : null}
           onRetry={() => engine.reset()}
           onNext={hud.mode === 'challenge' && nextDef ? () => engine.load('challenge', nextDef.id) : null}
           onClose={() => engine.dismissResult()}
@@ -136,6 +145,28 @@ function TopBar({ engine, hud, onHelp }: { engine: Engine; hud: HudState; onHelp
         )}
         <button className={`pill ${hud.backup ? 'on' : ''}`} onClick={() => engine.toggleBackup()} title="Backup camera (B)">
           Cam
+        </button>
+        {hud.lastReplay && !hud.replay && (
+          <button className="pill" onClick={() => engine.watchReplay()} title={`Replay the last attempt (${hud.lastReplay.duration.toFixed(1)} s)`}>
+            Replay
+          </button>
+        )}
+        <button
+          className={`pill rec-btn ${hud.rec?.kind === 'live' ? 'recording' : ''}`}
+          onClick={() => engine.toggleRec()}
+          disabled={hud.rec?.kind === 'export'}
+          title={hud.video.unsupported ?? (hud.rec?.kind === 'live' ? 'Stop and save the video' : 'Record the live view to a video file')}
+          aria-pressed={hud.rec?.kind === 'live'}
+        >
+          <span className="rec-dot" /> {hud.rec?.kind === 'live' ? 'Stop' : 'REC'}
+        </button>
+        <button
+          className="pill"
+          onClick={() => engine.setVideoAspect(hud.video.aspect === 'landscape' ? 'portrait' : 'landscape')}
+          disabled={!!hud.rec}
+          title="Video format: 16:9 (full view) or 9:16 (vertical crop that follows the car)"
+        >
+          {hud.video.aspect === 'landscape' ? '16:9' : '9:16'}
         </button>
         <button className="pill icon" onClick={() => engine.setMuted(!hud.muted)} title="Mute (M)" aria-label="Mute">
           <Icon name={hud.muted ? 'mute' : 'sound'} />
@@ -303,15 +334,18 @@ function Help({ onClose, touch }: { onClose: () => void; touch: boolean }) {
           <table className="keys">
             <tbody>
               <tr><td>A / D · ← / →</td><td>Steer (hold to turn the wheel)</td></tr>
-              <tr><td>W / S · ↑ / ↓</td><td>Throttle / brake (progressive)</td></tr>
-              <tr><td>Space</td><td>Hard brake</td></tr>
-              <tr><td>1 2 3 4 · Q / E</td><td>P R N D (interlock: &lt; 1.5 km/h)</td></tr>
+              <tr><td>W · ↑</td><td>Drive forward (brakes while reversing)</td></tr>
+              <tr><td>S · ↓</td><td>Brake — keep holding once stopped to reverse</td></tr>
+              <tr><td>Space</td><td>Handbrake</td></tr>
+              <tr><td>Mouse drag</td><td>Look around (chase / driver view)</td></tr>
+              <tr><td>1 2 3 4 · Q / E</td><td>P R N D manually (interlock: &lt; 1.5 km/h)</td></tr>
               <tr><td>C</td><td>Cycle camera: top / chase / driver / orbit</td></tr>
               <tr><td>Z / X</td><td>Glance left / right (driver view)</td></tr>
               <tr><td>B</td><td>Backup camera (auto in R)</td></tr>
               <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>
               <tr><td>R · M</td><td>Reset · Mute</td></tr>
               <tr><td>Mouse wheel</td><td>Zoom top-down view</td></tr>
+              <tr><td>REC · Replay</td><td>Record a video · watch the last attempt (top bar)</td></tr>
             </tbody>
           </table>
         )}

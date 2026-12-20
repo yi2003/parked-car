@@ -1,5 +1,7 @@
 // Game engine: owns the simulation, scene, audio, input and Auto-Demo; runs
 // the fixed 60 Hz physics loop and publishes HUD snapshots to the React store.
+// Every attempt is recorded for replay (src/replay/*), and the view can be
+// captured to an .mp4/.webm file live (REC) or from a replay (src/video/*).
 
 import { FIXED_DT, GEARS, localToWorld, type Gear } from '../physics/ackermann';
 import { beepPeriod, PDC_RANGE } from '../physics/sensors';
@@ -15,6 +17,18 @@ import { Store } from './store';
 import { sampleDemo, type DemoPlan } from '../learn/demoSolver';
 import { requestDemo } from '../learn/demoClient';
 import { Guide, guideContext, guideSteps } from '../learn/guide';
+import { ReplayRecorder, type Replay, type ReplayEventKind, type ReplayOutcome } from '../replay/recorder';
+import { ReplayPlayer } from '../replay/player';
+import { buildTrail, disposeTrail } from '../replay/trail';
+import {
+  downloadBlob,
+  formatBytes,
+  VideoExporter,
+  videoFileName,
+  videoUnsupportedReason,
+  type VideoAspect,
+  type VideoOverlay,
+} from '../video/videoExporter';
 
 export type Mode = 'learn' | 'challenge';
 export type DemoStatus = 'idle' | 'solving' | 'ready' | 'failed' | 'playing' | 'paused';
@@ -24,6 +38,17 @@ export interface BestRecord {
   score: number;
   time: number;
   bill: number;
+}
+
+export interface ReplayHud {
+  playing: boolean;
+  t: number;
+  duration: number;
+  speed: number;
+  loop: boolean;
+  trail: boolean;
+  outcome: ReplayOutcome;
+  events: { t: number; kind: ReplayEventKind; label: string }[];
 }
 
 export interface HudState {
@@ -53,7 +78,18 @@ export interface HudState {
   insets: InsetRect[];
   best: Record<string, BestRecord>;
   fps: number;
+  /** Active replay playback (null while driving). */
+  replay: ReplayHud | null;
+  /** The last finished attempt available for replay on this level. */
+  lastReplay: { duration: number; outcome: ReplayOutcome } | null;
+  /** Video capture in progress: live REC or a replay export. */
+  rec: { kind: 'live' | 'export'; t: number; total: number } | null;
+  video: { aspect: VideoAspect; overlay: boolean; unsupported: string | null };
 }
+
+const GRADE_COLORS: Record<string, string> = { S: '#ffcc33', A: '#34c759', B: '#3ea6ff', C: '#ff9f0a', F: '#ff3b30' };
+/** Seconds the end card stays on screen after a replay export reaches the end. */
+const EXPORT_END_HOLD = 1.8;
 
 const BEST_KEY = 'parking-sim:best:v1';
 
@@ -96,6 +132,15 @@ export class Engine {
   private demoReq = 0;
   private finished = false;
   private fpsAcc = { n: 0, t: 0, fps: 60 };
+  private recorder: ReplayRecorder | null = null;
+  private lastReplay: Replay | null = null;
+  private player: ReplayPlayer | null = null;
+  private trail: ReturnType<typeof buildTrail> = null;
+  private trailOn = true;
+  private resultBeforeReplay: HudState['result'] = null;
+  private exporter: VideoExporter | null = null;
+  private exportKind: 'live' | 'replay' | null = null;
+  private exportHold = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new SceneManager(canvas);
@@ -107,12 +152,15 @@ export class Engine {
       camera: 'top', overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
       traffic: null, result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
+      replay: null, lastReplay: null, rec: null,
+      video: { aspect: 'landscape', overlay: true, unsupported: typeof window === 'undefined' ? null : videoUnsupportedReason() },
     });
   }
 
   start() {
     this.input.attach();
     window.addEventListener('resize', this.onResize);
+    document.addEventListener('visibilitychange', this.onVisibility);
     this.last = performance.now();
     const tick = (now: number) => {
       this.raf = requestAnimationFrame(tick);
@@ -125,11 +173,22 @@ export class Engine {
     cancelAnimationFrame(this.raf);
     this.input.detach();
     window.removeEventListener('resize', this.onResize);
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.exporter?.cancel();
+    this.exporter = null;
+    this.exitReplay(false);
     this.scene.dispose();
     this.sfx.dispose();
   }
 
   private onResize = () => this.scene.resize();
+
+  /** A hidden tab gets no animation frames: pause the capture rather than record a frozen picture. */
+  private onVisibility = () => {
+    if (!this.exporter) return;
+    if (document.hidden) this.exporter.pause();
+    else this.exporter.resume();
+  };
 
   // -------------------------------------------------------------------------
   // Level management
@@ -138,6 +197,13 @@ export class Engine {
   load(mode: Mode, scenarioId: string, vehicleId?: VehicleId) {
     const def = getScenario(scenarioId);
     const vid: VehicleId = mode === 'challenge' ? def.vehicle : vehicleId ?? this.store.get().vehicleId;
+    // Close the running attempt (it becomes the replay) and any capture tied to it.
+    if (this.exportKind === 'live') void this.stopCapture();
+    else if (this.exportKind === 'replay') this.cancelExport(false);
+    this.exitReplay(false);
+    this.endAttempt();
+    const r = this.lastReplay;
+    if (r && (r.scenarioId !== scenarioId || r.vehicleId !== vid || r.mode !== mode)) this.lastReplay = null;
     this.def = def;
     this.built = buildScenario(def, vid);
     this.sim = new Simulation(this.built, mode === 'challenge');
@@ -151,10 +217,12 @@ export class Engine {
     this.finished = false;
     this.backupManual = null;
     this.acc = 0;
+    this.recorder = new ReplayRecorder({ scenarioId, vehicleId: vid, mode, traffic: mode === 'challenge' });
     const demoKeep = sameLevel && st.vehicleId === vid && this.demoPlan?.found;
     if (!demoKeep) this.demoPlan = null;
     this.store.set({
       mode, scenarioId, vehicleId: vid, camera, result: null, diagnostic: null, repairs: [], bill: 0, shifts: 0, time: 0,
+      replay: null, lastReplay: this.replaySummary(),
       demo: { status: this.demoPlan ? 'ready' : 'idle', t: 0, duration: this.demoPlan?.duration ?? 0, speed: st.demo.speed, label: '', shifts: this.demoPlan?.shifts ?? 0 },
     });
     if (this.demoPlan) this.showDemoPath(this.demoPlan);
@@ -177,6 +245,7 @@ export class Engine {
       if (a.type === 'reset') this.reset();
       return;
     }
+    if (this.player && (a.type === 'drive' || a.type === 'shift' || a.type === 'shiftStep' || a.type === 'demo')) return;
     switch (a.type) {
       case 'drive':
         if (st.demo.status === 'playing' || st.demo.status === 'paused') this.stopDemo(true);
@@ -212,6 +281,7 @@ export class Engine {
 
   shift(gear: Gear) {
     this.sfx.unlock();
+    if (this.player) return;
     if (this.isDemoActive()) this.stopDemo(true);
     if (this.finished) return;
     const r = this.sim.shift(gear);
@@ -265,6 +335,9 @@ export class Engine {
     });
     this.finished = true;
     if (g.grade !== 'F') this.sfx.success();
+    const rep = this.recorder?.finish(g.grade === 'F' ? 'fail' : 'pass', { grade: g.grade, score: g.score, bill: g.bill, time: g.time });
+    this.recorder = null;
+    if (rep) this.lastReplay = rep;
     let snapshot: string | undefined;
     try {
       snapshot = this.scene.snapshot(this.sim.time);
@@ -281,7 +354,7 @@ export class Engine {
         this.store.set({ best });
       }
     }
-    this.store.set({ result: { ...g, practice, snapshot } });
+    this.store.set({ result: { ...g, practice, snapshot }, lastReplay: this.replaySummary() });
   }
 
   dismissResult() {
@@ -333,12 +406,14 @@ export class Engine {
     if (!this.demoPlan) return;
     // Fresh car at the plan's first frame; same physics state object as manual driving.
     const st = this.store.get();
+    this.endAttempt();
     this.sim = new Simulation(this.built, false);
+    this.recorder = new ReplayRecorder({ scenarioId: st.scenarioId, vehicleId: st.vehicleId, mode: st.mode, traffic: false });
     this.finished = false;
     this.demoT = 0;
     const f0 = this.demoPlan.frames[0];
     Object.assign(this.sim.state, { x: f0.x, z: f0.z, heading: f0.heading, steerWheel: f0.steerWheel, gear: f0.gear, v: 0 });
-    this.store.set({ result: null, diagnostic: null, demo: { ...st.demo, status: 'playing', t: 0, duration: this.demoPlan.duration } });
+    this.store.set({ result: null, diagnostic: null, lastReplay: this.replaySummary(), demo: { ...st.demo, status: 'playing', t: 0, duration: this.demoPlan.duration } });
     if (st.camera === 'cockpit') this.setCamera('top');
   }
 
@@ -379,6 +454,239 @@ export class Engine {
   }
 
   // -------------------------------------------------------------------------
+  // Replay
+  // -------------------------------------------------------------------------
+
+  /** Close the running attempt; it becomes the replay unless it is too short. */
+  private endAttempt() {
+    const rep = this.recorder?.finish('incomplete');
+    this.recorder = null;
+    if (rep) this.lastReplay = rep;
+  }
+
+  private replaySummary(): HudState['lastReplay'] {
+    const r = this.lastReplay;
+    return r ? { duration: r.duration, outcome: r.outcome } : null;
+  }
+
+  private replayHud(): ReplayHud {
+    const p = this.player!;
+    return {
+      playing: p.playing,
+      t: p.t,
+      duration: p.duration,
+      speed: p.speed,
+      loop: p.loop,
+      trail: this.trailOn,
+      outcome: p.replay.outcome,
+      events: p.replay.events.filter((e) => e.kind === 'hard' || e.kind === 'curb' || e.kind === 'curb-soft').map((e) => ({ t: e.t, kind: e.kind, label: e.label })),
+    };
+  }
+
+  /** Watch the last attempt (from the result card or the HUD). Driving is paused, not reset. */
+  watchReplay() {
+    const rep = this.lastReplay;
+    if (!rep || this.player) return;
+    this.sfx.unlock();
+    if (this.isDemoActive()) this.stopDemo(false);
+    this.resultBeforeReplay = this.store.get().result;
+    this.player = new ReplayPlayer(rep, new Simulation(this.built, rep.traffic));
+    this.player.apply();
+    this.showTrail();
+    this.store.set({ result: null, diagnostic: null, replay: this.replayHud() });
+  }
+
+  /** Leave replay: back to the result card it came from, or back to driving. */
+  exitReplay(restoreResult = true) {
+    if (!this.player) return;
+    if (this.exportKind === 'replay') this.cancelExport(false);
+    this.player = null;
+    this.showTrail();
+    const result = restoreResult ? this.resultBeforeReplay : null;
+    this.resultBeforeReplay = null;
+    this.store.set({ replay: null, ...(result ? { result } : {}) });
+  }
+
+  toggleReplay() {
+    const p = this.player;
+    if (!p || this.exportKind === 'replay') return;
+    if (!p.playing && p.atEnd) p.seek(0);
+    p.playing = !p.playing;
+    this.store.set({ replay: this.replayHud() });
+  }
+
+  seekReplay(t: number) {
+    const p = this.player;
+    if (!p || this.exportKind === 'replay') return;
+    p.seek(t);
+    p.apply();
+    this.store.set({ replay: this.replayHud() });
+  }
+
+  setReplaySpeed(speed: number) {
+    if (!this.player || this.exportKind === 'replay') return;
+    this.player.speed = speed;
+    this.store.set({ replay: this.replayHud() });
+  }
+
+  toggleReplayLoop() {
+    if (!this.player) return;
+    this.player.loop = !this.player.loop;
+    this.store.set({ replay: this.replayHud() });
+  }
+
+  toggleTrail() {
+    this.trailOn = !this.trailOn;
+    this.showTrail();
+    if (this.player) this.store.set({ replay: this.replayHud() });
+  }
+
+  private showTrail() {
+    const want = !!this.player && this.trailOn;
+    if (want && !this.trail && this.player) {
+      const hits = this.player.replay.events.filter((e) => (e.kind === 'hard' || e.kind === 'curb') && e.point).map((e) => e.point!);
+      this.trail = buildTrail(this.player.path(), hits);
+      if (this.trail) this.scene.scene.add(this.trail);
+    } else if (!want && this.trail) {
+      disposeTrail(this.trail);
+      this.trail = null;
+    }
+  }
+
+  /** Re-fire sounds and sparks as playback passes timeline events. */
+  private replayEvent(e: ReturnType<ReplayPlayer['advance']>[number]) {
+    switch (e.kind) {
+      case 'shift':
+        this.sfx.gearClick();
+        break;
+      case 'hard':
+        this.sfx.crash(e.speedKmh ?? 3);
+        if (e.point) this.scene.burst(e.point, 0.45, e.normal ?? { x: 0, z: 0 }, e.speedKmh ?? 3);
+        this.toast(`Contact: ${e.label}  +$${e.cost.toLocaleString('en-US')}`, 'bad', 2);
+        break;
+      case 'curb':
+      case 'curb-soft':
+        this.sfx.curbThud(e.kind === 'curb-soft');
+        if (e.kind === 'curb' && e.point) this.scene.burst(e.point, 0.12, { x: 0, z: 0 }, 1);
+        break;
+      case 'horn':
+        this.sfx.horn(!!e.long);
+        break;
+      case 'flash':
+        this.scene.flashNpc(this.player?.sim.time ?? 0);
+        break;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Video capture
+  // -------------------------------------------------------------------------
+
+  setVideoAspect(aspect: VideoAspect) {
+    if (this.exporter) return;
+    this.store.set({ video: { ...this.store.get().video, aspect } });
+  }
+
+  setVideoOverlay(overlay: boolean) {
+    this.store.set({ video: { ...this.store.get().video, overlay } });
+  }
+
+  private startCapture(kind: 'live' | 'replay'): boolean {
+    if (this.exporter) return false;
+    const reason = videoUnsupportedReason();
+    if (reason) {
+      this.toast(reason, 'warn', 4);
+      return false;
+    }
+    try {
+      this.exporter = new VideoExporter(
+        this.scene.renderer.domElement,
+        this.store.get().video.aspect,
+        this.sfx.captureTrack(),
+        () => this.sfx.releaseCapture(),
+        () => this.videoOverlay(),
+      );
+    } catch (err) {
+      this.toast(`Video recording failed to start: ${(err as Error).message}`, 'warn', 4);
+      return false;
+    }
+    this.exportKind = kind;
+    this.exportHold = 0;
+    this.store.set({ rec: { kind: kind === 'live' ? 'live' : 'export', t: 0, total: kind === 'replay' ? (this.player?.duration ?? 0) : 0 } });
+    return true;
+  }
+
+  /** REC button: start capturing the live view, or stop and download. */
+  toggleRec() {
+    if (this.exportKind === 'live') return void this.stopCapture();
+    if (this.exporter) return;
+    if (this.startCapture('live')) this.toast('Recording — press REC again to save the video', 'info', 2);
+  }
+
+  /** Export the whole replay once at 1×, from the start, with the current camera. */
+  exportReplay() {
+    const p = this.player;
+    if (!p || this.exporter) return;
+    p.seek(0);
+    p.speed = 1;
+    p.loop = false;
+    p.playing = true;
+    p.apply();
+    if (!this.startCapture('replay')) p.playing = false;
+    this.store.set({ replay: this.replayHud() });
+  }
+
+  cancelExport(notify = true) {
+    if (this.exportKind !== 'replay' || !this.exporter) return;
+    this.exporter.cancel();
+    this.exporter = null;
+    this.exportKind = null;
+    if (this.player) this.player.playing = false;
+    this.store.set({ rec: null, ...(this.player ? { replay: this.replayHud() } : {}) });
+    if (notify) this.toast('Export cancelled', 'info', 1.5);
+  }
+
+  /** Stop the current capture, encode and download it. */
+  private async stopCapture() {
+    const ex = this.exporter;
+    if (!ex) return;
+    const kind = this.exportKind;
+    const outcome = this.player?.replay.outcome;
+    const level = this.store.get().scenarioId;
+    this.exporter = null;
+    this.exportKind = null;
+    this.store.set({ rec: null });
+    const res = await ex.stop();
+    if (!res) {
+      this.toast('Nothing was recorded', 'warn');
+      return;
+    }
+    const name = videoFileName(level, kind === 'live' ? 'live' : outcome === 'pass' ? 'pass' : 'fail', res.ext);
+    downloadBlob(res.blob, name);
+    this.toast(`Saved ${name} (${formatBytes(res.blob.size)})${ex.hasAudio ? '' : ' · no audio'}`, 'good', 4);
+  }
+
+  /** What the export overlay shows (null when the overlay is switched off). */
+  private videoOverlay(): VideoOverlay | null {
+    const st = this.store.get();
+    if (!st.video.overlay) return null;
+    const p = this.player;
+    const sim = p ? p.sim : this.sim;
+    const bill = p ? p.bill : sim.bill;
+    const chip = `${(Math.abs(sim.state.v) * 3.6).toFixed(1)} km/h · ${sim.state.gear} · repairs $${bill.toLocaleString('en-US')}`;
+    let endCard: VideoOverlay['endCard'] = null;
+    const result = p ? (p.atEnd && !p.playing ? (p.replay.result ?? null) : undefined) : st.result;
+    if (result) endCard = { headline: `Grade ${result.grade} · ${result.score}/100`, detail: `${result.time.toFixed(1)} s · repair bill $${result.bill.toLocaleString('en-US')}`, color: GRADE_COLORS[result.grade] ?? '#3ea6ff' };
+    else if (result === null) endCard = { headline: 'Attempt ended', detail: `Repair bill $${bill.toLocaleString('en-US')} · not parked`, color: '#93a4b6' };
+    return {
+      title: `${this.def.index}. ${this.def.name}`,
+      subtitle: `ParkSim 3D · ${p ? 'Replay' : st.mode === 'learn' ? 'Learn' : 'Challenge'}`,
+      chip,
+      endCard,
+    };
+  }
+
+  // -------------------------------------------------------------------------
   // Frame
   // -------------------------------------------------------------------------
 
@@ -387,7 +695,8 @@ export class Engine {
     this.last = now;
     if (!this.sim) return;
     const st = this.store.get();
-    const sim = this.sim;
+    const player = this.player;
+    const sim = player ? player.sim : this.sim;
 
     this.fpsAcc.n++;
     this.fpsAcc.t += dt;
@@ -398,7 +707,13 @@ export class Engine {
     }
 
     let label = st.demo.label;
-    if (st.demo.status === 'playing' && this.demoPlan) {
+    if (player) {
+      // Replay: the live attempt is frozen; the replay sim is posed from keyframes.
+      const crossed = player.advance(dt);
+      player.apply();
+      for (const e of crossed) this.replayEvent(e);
+      if (this.exportKind === 'replay' && !player.playing && player.atEnd && (this.exportHold += dt) >= EXPORT_END_HOLD) void this.stopCapture();
+    } else if (st.demo.status === 'playing' && this.demoPlan) {
       const step = dt * st.demo.speed;
       this.demoT = Math.min(this.demoPlan.duration, this.demoT + step);
       const f = sampleDemo(this.demoPlan, this.demoT);
@@ -411,8 +726,10 @@ export class Engine {
     } else if (st.demo.status !== 'paused' && !st.result) {
       this.acc += dt;
       while (this.acc >= FIXED_DT) {
-        sim.input = this.input.sample(FIXED_DT, sim.state.steerWheel);
+        const e0 = sim.events.length;
+        sim.input = this.input.sample(FIXED_DT, sim.state.steerWheel, sim.state.gear, sim.state.v);
         sim.step(FIXED_DT);
+        this.recorder?.record(sim, this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P'), e0);
         this.acc -= FIXED_DT;
       }
     }
@@ -453,12 +770,15 @@ export class Engine {
 
     // Learn-mode guided steps.
     const pdcMin = Math.min(...sim.pdc);
-    if (this.guide && st.demo.status !== 'playing') this.guide.update(guideContext(sim.spec, sim.state, this.built.layout, pdcMin));
+    if (this.guide && !player && st.demo.status !== 'playing') this.guide.update(guideContext(sim.spec, sim.state, this.built.layout, pdcMin));
 
-    const backup = this.backupVisible();
+    const backup = this.backupManual ?? sim.state.gear === 'R';
     const focus = st.mode === 'learn' ? { x: this.built.layout.target.cx, z: this.built.layout.target.cz } : undefined;
-    this.scene.update(sim, dt, { brake: this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P'), backup, focus });
+    const brake = player ? player.brakeLight : this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P');
+    this.scene.update(sim, dt, { brake, backup, focus });
     this.scene.render(now / 1000);
+    // Copy the frame into the video while the WebGL drawing buffer is still valid.
+    if (this.exporter) this.exporter.drawFrame(this.scene.screenX(sim.bodyCenter()));
 
     const dry = Math.abs(sim.state.v) < 0.15 ? Math.abs(sim.steerRate) : 0;
     this.sfx.update({
@@ -471,20 +791,24 @@ export class Engine {
     if (this.hudTimer <= 0) {
       this.hudTimer = 0.05;
       const g = this.guide?.current;
-      const ctx = this.guide ? guideContext(sim.spec, sim.state, this.built.layout, pdcMin) : null;
+      const ctx = this.guide && !player ? guideContext(sim.spec, sim.state, this.built.layout, pdcMin) : null;
       this.store.set({
         speedKmh: Math.abs(sim.state.v) * 3.6,
         gear: sim.state.gear,
         steerDeg: (sim.state.steerWheel * 180) / Math.PI,
         roadDeg: ((sim.state.steerWheel / steeringRatio(sim.spec)) * 180) / Math.PI,
         pdc: sim.pdc.map((d) => (d < PDC_RANGE ? d : Infinity)),
-        bill: sim.bill,
-        repairs: sim.repairs,
-        time: sim.time,
-        shifts: sim.shifts,
+        bill: player ? player.bill : sim.bill,
+        repairs: this.sim.repairs,
+        time: player ? player.t : sim.time,
+        shifts: player ? player.shifts : sim.shifts,
         backup,
         insets: this.scene.cameras.insets,
-        traffic: sim.traffic && sim.traffic.active ? { waiting: sim.traffic.waiting, patience: sim.traffic.patience } : null,
+        traffic: !player && sim.traffic && sim.traffic.active ? { waiting: sim.traffic.waiting, patience: sim.traffic.patience } : null,
+        replay: player ? this.replayHud() : null,
+        rec: this.exporter
+          ? { kind: this.exportKind === 'live' ? 'live' : 'export', t: this.exporter.elapsed, total: this.exportKind === 'replay' && player ? player.duration : 0 }
+          : null,
         guide: this.guide
           ? g
             ? { index: this.guide.index, total: this.guide.steps.length, title: g.title, detail: g.detail, live: g.live && ctx ? g.live(ctx) : '' }

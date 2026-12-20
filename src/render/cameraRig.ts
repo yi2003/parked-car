@@ -84,6 +84,8 @@ export class CameraRig {
   ceiling: number | undefined;
   backupEnabled = false;
   insets: InsetRect[] = [];
+  /** Mouse / finger drag look-around for the chase and driver views (radians; +yaw = right, +pitch = up). */
+  private look = { yaw: 0, pitch: 0, idle: 0, drag: null as null | { id: number; x: number; y: number } };
 
   constructor(private canvas: HTMLCanvasElement) {
     this.top = new THREE.OrthographicCamera(-10, 10, 10, -10, 0.1, 200);
@@ -97,6 +99,10 @@ export class CameraRig {
     this.orbit.minDistance = 1.2;
     this.orbit.maxDistance = 40;
     this.orbit.enabled = false;
+    canvas.addEventListener('pointerdown', this.lookDown);
+    canvas.addEventListener('pointermove', this.lookMove);
+    canvas.addEventListener('pointerup', this.lookUp);
+    canvas.addEventListener('pointercancel', this.lookUp);
 
     this.top.layers.enable(LAYER_OVERLAY);
     this.orbitCam.layers.enable(LAYER_OVERLAY);
@@ -132,6 +138,31 @@ export class CameraRig {
     }
   }
 
+  private lookDown = (e: PointerEvent) => {
+    if (!e.isPrimary || (this.mode !== 'chase' && this.mode !== 'cockpit')) return;
+    this.look.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    this.canvas.setPointerCapture(e.pointerId);
+    this.canvas.style.cursor = 'grabbing';
+  };
+
+  private lookMove = (e: PointerEvent) => {
+    const d = this.look.drag;
+    if (!d || e.pointerId !== d.id) return;
+    const cockpit = this.mode === 'cockpit';
+    const maxYaw = cockpit ? 2.4 : Math.PI;
+    this.look.yaw = THREE.MathUtils.clamp(this.look.yaw + (e.clientX - d.x) * 0.006, -maxYaw, maxYaw);
+    this.look.pitch = THREE.MathUtils.clamp(this.look.pitch - (e.clientY - d.y) * 0.004, cockpit ? -0.6 : -0.5, cockpit ? 0.5 : 0.35);
+    d.x = e.clientX;
+    d.y = e.clientY;
+  };
+
+  private lookUp = (e: PointerEvent) => {
+    if (this.look.drag?.id !== e.pointerId) return;
+    this.look.drag = null;
+    this.look.idle = 0;
+    this.canvas.style.cursor = '';
+  };
+
   get active(): THREE.Camera {
     return this.mode === 'top' ? this.top : this.mode === 'chase' ? this.chase : this.mode === 'cockpit' ? this.cockpit : this.orbitCam;
   }
@@ -148,6 +179,8 @@ export class CameraRig {
       this.orbit.update();
     }
     this.chaseInit = false;
+    this.look.yaw = this.look.pitch = 0;
+    this.look.drag = null;
   }
 
   resize(w: number, h: number) {
@@ -186,6 +219,12 @@ export class CameraRig {
   /** Per-frame camera placement. `steer` is the road-wheel angle, `dir` the travel direction. */
   update(rig: VehicleRig, center: THREE.Vector3, heading: number, steer: number, dir: number, dt: number, focus?: THREE.Vector3) {
     const k = 1 - Math.exp(-dt * 4);
+    // After a drag the view eases back behind / ahead of the car, GTA style.
+    if (!this.look.drag && (this.look.idle += dt) > 1.2) {
+      const d = Math.exp(-dt * 3);
+      this.look.yaw *= d;
+      this.look.pitch *= d;
+    }
     if (this.mode === 'top') {
       const goal = center.clone();
       if (focus) goal.lerp(focus, 0.3);
@@ -212,8 +251,12 @@ export class CameraRig {
       }
       this.chasePos.lerp(pos, k);
       this.chaseLook.lerp(look, k * 1.4);
-      this.chase.position.copy(this.chasePos);
-      this.chase.lookAt(this.chaseLook);
+      // Mouse look orbits the camera around the car (right drag → view turns right; up → look up).
+      const up = new THREE.Vector3(0, 1, 0);
+      const p = this.chasePos.clone().sub(center).applyAxisAngle(up, -this.look.yaw).add(center);
+      p.y = THREE.MathUtils.clamp(p.y - this.look.pitch * 5, 0.7, this.ceiling ? this.ceiling - 0.35 : 14);
+      this.chase.position.copy(p);
+      this.chase.lookAt(this.chaseLook.clone().sub(center).applyAxisAngle(up, -this.look.yaw).add(center));
     } else if (this.mode === 'cockpit') {
       this.glanceSmooth += (this.glance - this.glanceSmooth) * (1 - Math.exp(-dt * 8));
       const a = rig.anchors.cam_driver;
@@ -222,8 +265,8 @@ export class CameraRig {
       const q = new THREE.Quaternion();
       a.getWorldQuaternion(q);
       // Anchors look along +Z; three.js cameras look along -Z.
-      const yaw = Math.PI - this.glanceSmooth * 1.15;
-      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15, yaw, 0, 'YXZ')));
+      const yaw = Math.PI - this.glanceSmooth * 1.15 - this.look.yaw;
+      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15 + this.look.pitch, yaw, 0, 'YXZ')));
       this.cockpit.quaternion.copy(q);
       // Lean the head when glancing so the B-pillar does not fill the view.
       this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12));
@@ -292,5 +335,9 @@ export class CameraRig {
       (q.material as THREE.Material).dispose();
     }
     this.orbit.dispose();
+    this.canvas.removeEventListener('pointerdown', this.lookDown);
+    this.canvas.removeEventListener('pointermove', this.lookMove);
+    this.canvas.removeEventListener('pointerup', this.lookUp);
+    this.canvas.removeEventListener('pointercancel', this.lookUp);
   }
 }
