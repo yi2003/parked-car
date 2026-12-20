@@ -9,7 +9,7 @@ import { beepPeriod, PDC_RANGE } from '../physics/sensors';
 import { buildScenario, getScenario, type BuiltScenario, type ScenarioDef } from '../levels/scenarios';
 import { bodyCenterOffset, steeringRatio, VEHICLES, type VehicleId } from '../levels/vehicles';
 import { SceneManager } from '../render/sceneManager';
-import { CAMERA_MODES, type CameraMode, type InsetRect } from '../render/cameraRig';
+import { CAMERA_MODES, VIEW_LABELS, VIEW_WIDTHS, type CameraMode, type InsetRect, type ViewWidth } from '../render/cameraRig';
 import { Sfx } from '../audio/sfx';
 import { Simulation, type RepairItem } from './simulation';
 import { InputManager, type Action } from './input';
@@ -69,6 +69,8 @@ export interface HudState {
   time: number;
   shifts: number;
   camera: CameraMode;
+  /** Driver-view field of view. */
+  viewWidth: ViewWidth;
   overlays: boolean;
   muted: boolean;
   backup: boolean;
@@ -99,6 +101,16 @@ const EXPORT_END_HOLD = 1.8;
 
 const BEST_KEY = 'parking-sim:best:v1';
 const TRAFFIC_KEY = 'parking-sim:traffic';
+const VIEW_KEY = 'parking-sim:view-width';
+
+function loadViewWidth(): ViewWidth {
+  try {
+    const v = localStorage.getItem(VIEW_KEY) as ViewWidth | null;
+    return v && VIEW_WIDTHS.includes(v) ? v : 'wide';
+  } catch {
+    return 'wide';
+  }
+}
 
 function loadTrafficOn() {
   try {
@@ -164,12 +176,13 @@ export class Engine {
     this.store = new Store<HudState>({
       mode: 'learn', scenarioId: 'suburban-parallel', vehicleId: 'sedan', vehicleSource: 'procedural',
       speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, holding: false, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
-      camera: 'top', overlays: true, muted: false, backup: false, toast: null, guide: null,
+      camera: 'top', viewWidth: loadViewWidth(), overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
       traffic: null, trafficOn: loadTrafficOn(), result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
       replay: null, lastReplay: null, rec: null,
       video: { aspect: 'landscape', overlay: true, unsupported: typeof window === 'undefined' ? null : videoUnsupportedReason() },
     });
+    this.scene.cameras.setViewWidth(this.store.get().viewWidth);
   }
 
   start() {
@@ -291,6 +304,9 @@ export class Engine {
       case 'traffic':
         this.setTraffic(!st.trafficOn);
         break;
+      case 'view':
+        this.setViewWidth(VIEW_WIDTHS[(VIEW_WIDTHS.indexOf(st.viewWidth) + 1) % VIEW_WIDTHS.length]);
+        break;
       case 'demo':
         if (st.mode === 'learn') this.toggleDemo();
         break;
@@ -316,6 +332,18 @@ export class Engine {
   setCamera(c: CameraMode) {
     this.scene.setCamera(c);
     this.store.set({ camera: c });
+  }
+
+  /** Driver-view width (Normal / Wide / Ultra-wide), remembered on this device. */
+  setViewWidth(w: ViewWidth) {
+    try {
+      localStorage.setItem(VIEW_KEY, w);
+    } catch {
+      /* ignore */
+    }
+    this.scene.cameras.setViewWidth(w);
+    this.store.set({ viewWidth: w });
+    this.toast(`Driver view: ${VIEW_LABELS[w]}`, 'info', 1.2);
   }
 
   setOverlays(on: boolean) {
@@ -867,6 +895,11 @@ export class Engine {
     if (!at) return 1;
     const c = (this.player?.sim ?? this.sim).bodyCenter();
     return Math.min(1, 1 / (1 + Math.max(0, Math.hypot(at.x - c.x, at.z - c.z) - 4) / 10));
+  }
+
+  /** Hand-wheel angle on screen right now (live drive, Auto-Demo or replay), rad, + = left. */
+  get steerWheelNow(): number {
+    return (this.player ? this.player.sim : this.sim)?.state.steerWheel ?? 0;
   }
 
   get vehicleSpec() {

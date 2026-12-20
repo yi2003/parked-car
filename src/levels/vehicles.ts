@@ -99,3 +99,16 @@ export const LUXURY_COUPE: CarSpec = {
 };
 
 export const MODEL_SPECS: Record<ModelId, CarSpec> = { ...VEHICLES, coupe: LUXURY_COUPE };
+
+/**
+ * Pick a model for a parked-car obstacle footprint: luxury → coupe; others
+ * vary deterministically between the classes whose length is close. Shared by
+ * the renderer and the obstacle's collision outline.
+ */
+export function modelForObstacle(id: string, kind: string, length: number): ModelId {
+  if (kind === 'luxury') return 'coupe';
+  const options = (['sedan', 'suv', 'hatchback'] as const).filter((m) => Math.abs(MODEL_SPECS[m].length - length) < 0.45);
+  let h = 0;
+  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return options.length ? options[h % options.length] : 'sedan';
+}

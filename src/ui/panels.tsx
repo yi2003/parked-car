@@ -155,10 +155,10 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
         <h2>Controls</h2>
         {touch ? (
           <ul>
-            <li><b>Left stick</b>: slide left / right to steer. Small moves are fine-grained; the edge is full lock. Let go and the wheel returns to centre. The arc around it shows where the front wheels point.</li>
+            <li><b>Steering wheel</b> (bottom-left): put your thumb on it and turn it round, like a real wheel (about 1.5 turns each way; re-grip to keep going). The wheel shows exactly where it is: the top stripe (green = straight), the outer arc fills toward full lock, and the middle reads the angle (e.g. L 270°). Let go and it stays put; double-tap it to straighten.</li>
             <li><b>Right stick</b>: push up to drive forward, pull down to reverse — the further you push, the faster (a slight push crawls). Let go (or rest in the centre band) and the car stops smoothly and holds. Asking for the other direction while rolling stops first, then switches D / R by itself.</li>
-            <li><b>P</b> (above the right stick): park. Shift to P inside the green space to finish.</li>
-            <li>Top bar: menu (levels, cars, Auto-Demo, traffic on/off), camera, guide lines, restart. Drag the 3D view to look around.</li>
+            <li><b>P</b> (next to the right stick): park. Shift to P inside the green space to finish.</li>
+            <li>Top bar: menu (levels, cars, Auto-Demo, traffic on/off, driver view width), camera, guide lines, restart. Drag the 3D view to look around; in the driver view the camera also looks into the turn as you steer.</li>
             <li>A Bluetooth / USB gamepad works the same way: left stick steers, right stick drives, Y switches the camera.</li>
           </ul>
         ) : (
@@ -171,7 +171,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
               <tr><td>Mouse drag</td><td>Look around (chase / driver view)</td></tr>
               <tr><td>1 2 3 4 · Q / E</td><td>P R N D manually (interlock: &lt; 1.5 km/h)</td></tr>
               <tr><td>C</td><td>Cycle camera: top / chase / driver / orbit</td></tr>
-              <tr><td>Z / X</td><td>Glance left / right (driver view)</td></tr>
+              <tr><td>Z / X · V</td><td>Glance left / right · driver view width (Normal / Wide / Ultra-wide)</td></tr>
               <tr><td>B</td><td>Backup camera (auto in R)</td></tr>
               <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>
               <tr><td>R · M · T</td><td>Reset · Mute · Traffic on/off</td></tr>

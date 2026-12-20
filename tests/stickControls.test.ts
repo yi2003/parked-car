@@ -215,3 +215,53 @@ describe('gamepad', () => {
     }
   });
 });
+
+describe('touch steering wheel', () => {
+  it('follows the finger 1:1 up to full lock, stays put when let go, and double-tap straightens it', () => {
+    const { sim, input, run } = rig();
+    const lim = maxWheelAngle(sim.spec);
+    const wheel = (held: boolean, target = 0) => {
+      input.wheel.held = held;
+      input.wheel.target = target;
+    };
+    // Turn it to 90° left: the hand wheel goes exactly there.
+    wheel(true, Math.PI / 2);
+    run({}, 1.5);
+    expect(sim.state.steerWheel).toBeCloseTo(Math.PI / 2, 3);
+    // Let go at a standstill: it stays exactly there.
+    wheel(false);
+    run({}, 1);
+    expect(sim.state.steerWheel).toBeCloseTo(Math.PI / 2, 3);
+    // Past the stop: clamped to full lock.
+    wheel(true, -lim * 3);
+    run({}, 4);
+    expect(sim.state.steerWheel).toBeCloseTo(-lim, 3);
+    wheel(false);
+    run({}, 0.5);
+    expect(sim.state.steerWheel).toBeCloseTo(-lim, 3);
+    // Double tap: back to straight ahead by itself.
+    input.wheel.center = true;
+    run({}, 4);
+    expect(sim.state.steerWheel).toBeCloseTo(0, 3);
+    expect(input.wheel.center).toBe(false);
+  });
+
+  it('the drive stick still works while the wheel holds its angle', () => {
+    const { sim, input, run } = rig();
+    input.wheel.held = true;
+    input.wheel.target = 1;
+    run({ y: 0.6 }, 2);
+    expect(sim.state.v).toBeGreaterThan(0.5);
+    expect(sim.state.steerWheel).toBeCloseTo(1, 3); // held: no self-centring
+    // Let go while rolling forward: it self-centres gradually (caster), never jumps.
+    input.wheel.held = false;
+    let prev = sim.state.steerWheel;
+    for (let i = 0; i < 6; i++) {
+      run({ y: 0.6 }, 0.05);
+      expect(sim.state.steerWheel).toBeLessThanOrEqual(prev + 1e-9);
+      expect(prev - sim.state.steerWheel).toBeLessThan(0.15);
+      prev = sim.state.steerWheel;
+    }
+    expect(sim.state.steerWheel).toBeGreaterThan(0.4);
+  });
+});

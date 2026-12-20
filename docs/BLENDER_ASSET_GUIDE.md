@@ -80,8 +80,11 @@ yours is active.
 | pickup | 5.89 × 2.03 | 3.69 | 1.72 | 0.99 / 1.21 | 0.40 |
 | coupe (parked cars only) | see `MODEL_SPECS` in `src/levels/vehicles.ts` | | | | |
 
-Collision uses the metric spec (chamfered footprint), not your mesh. Keep the
-body within the length × width box.
+Collision uses the metric spec's length × width box with each shipped model's
+measured top-down body outline (`src/physics/outlines.ts`: convex hull of the
+`body_shell` meshes between 0.12 and 0.95 m, normalized to that box). Keep the
+body within the length × width box. If you reshape a body's corners, re-measure
+its outline; unknown models fall back to a chamfered box (`chamfer`).
 
 ## 2. Required hierarchy (object names are case-sensitive)
 

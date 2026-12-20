@@ -129,25 +129,16 @@ select option { background: #18222e; }
 .help ul { margin: 0; padding-left: 18px; }
 .fps { position: absolute; right: 12px; bottom: 6px; font-size: 11px; z-index: 3; }
 
-/* Dual thumbsticks (touch screens, or the desktop "Sticks" toggle) */
+/* Touch controls (touch screens, or the desktop "Sticks" toggle): drive stick */
 .stick { position: absolute; z-index: 8; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none;
   -webkit-touch-callout: none; opacity: 0.42; transition: opacity 0.15s; }
 .stick.active { opacity: 0.95; }
 .stick-puck { position: absolute; width: 62px; height: 62px; border-radius: 50%; pointer-events: none;
   background: radial-gradient(circle at 35% 30%, rgba(255,255,255,0.95), rgba(205,216,230,0.8) 55%, rgba(120,138,158,0.75));
   box-shadow: 0 4px 14px rgba(0,0,0,0.45), inset 0 -3px 6px rgba(0,0,0,0.18); }
-.stick-steer { left: max(8px, env(safe-area-inset-left)); bottom: max(8px, env(safe-area-inset-bottom)); width: 190px; height: 190px; }
-.stick-base { position: relative; width: 150px; height: 150px; border-radius: 50%; display: grid; place-items: center;
-  background: radial-gradient(circle, rgba(255,255,255,0.12), rgba(10,14,20,0.35) 72%); border: 1px solid rgba(255,255,255,0.3);
-  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
-.stick-arc { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .arc-track { fill: none; stroke: rgba(255,255,255,0.14); stroke-width: 4; }
 .arc-on { fill: none; stroke: #3ea6ff; stroke-width: 6; stroke-linecap: round; }
 .arc-tip { fill: #ffb000; }
-.stick-groove.x { position: absolute; width: 128px; height: 10px; border-radius: 5px; background: rgba(0,0,0,0.28); }
-.stick-hint { position: absolute; top: 50%; transform: translateY(-50%); font-size: 11px; color: rgba(255,255,255,0.65); }
-.stick-hint.l { left: 9px; }
-.stick-hint.r { right: 9px; }
 .stick-drive { right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); width: 150px; height: 222px; }
 .stick-slot { position: relative; width: 84px; height: 206px; border-radius: 42px; display: grid; place-items: center;
   background: linear-gradient(rgba(52,199,89,0.28), rgba(10,14,20,0.35) 36%, rgba(10,14,20,0.35) 64%, rgba(255,140,40,0.28));
@@ -163,6 +154,21 @@ select option { background: #18222e; }
 .stick-drive[data-zone=rev] .zone-label.rev { color: #ffb066; }
 .stick-drive[data-zone=fwd] .stick-puck { background: radial-gradient(circle at 35% 30%, #f2fff5, #7fdc97 60%, #2f8f4a); }
 .stick-drive[data-zone=rev] .stick-puck { background: radial-gradient(circle at 35% 30%, #fff6ec, #ffb066 60%, #b8611c); }
+/* Touch steering wheel (replaces the left stick) */
+.wheel-ctl { position: absolute; z-index: 8; left: max(6px, env(safe-area-inset-left)); bottom: max(6px, env(safe-area-inset-bottom));
+  width: 190px; height: 190px; display: grid; place-items: center; touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; opacity: 0.8; transition: opacity 0.15s; }
+.wheel-ctl.active { opacity: 1; }
+.wheel-ctl svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 3px 8px rgba(0,0,0,0.5)); }
+.wheel-ctl .arc-on.full { stroke: #ff9f0a; }
+.wheel-rim { fill: none; stroke: rgba(22,26,32,0.88); stroke-width: 14; }
+.wheel-rim-hi { fill: none; stroke: rgba(255,255,255,0.22); stroke-width: 1.5; }
+.wheel-spoke { fill: rgba(150,160,172,0.9); stroke: rgba(22,26,32,0.9); stroke-width: 1; }
+.wheel-hub { fill: rgba(22,26,32,0.92); stroke: rgba(255,255,255,0.25); stroke-width: 1.5; }
+.wheel-mark { fill: #ff8a1f; }
+.wheel-ctl.straight .wheel-mark { fill: #34c759; }
+.wheel-readout { position: relative; pointer-events: none; font: 800 12px/1 system-ui, sans-serif; color: #fff; letter-spacing: 0.02em;
+  text-shadow: 0 1px 2px rgba(0,0,0,0.9); white-space: nowrap; }
 .park-btn { position: absolute; z-index: 8; width: 52px; height: 52px; border-radius: 14px; font-size: 22px; font-weight: 900; touch-action: none;
   border: 1px solid rgba(255,255,255,0.3); background: rgba(14,20,28,0.6); color: #fff; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   right: calc(max(8px, env(safe-area-inset-right)) + 200px); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 12px); }

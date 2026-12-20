@@ -3,7 +3,7 @@
 // sensor beam). Distances are measured from the bumper skin.
 
 import { localToWorld, type Pose } from './ackermann';
-import { aabbOf, aabbOverlap, rayPolygon, type Obstacle } from './collision';
+import { aabbOf, aabbOverlap, footprintLocal, rayPolygon, type Obstacle, type Vec2 } from './collision';
 import type { VehicleSpec } from '../levels/vehicles';
 
 export const PDC_RANGE = 1.5;
@@ -23,6 +23,25 @@ export interface PdcSensor {
   aim: number;
 }
 
+function closestOnOutline(poly: Vec2[], q: Vec2): Vec2 {
+  let best = q;
+  let bd = Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+    const p = { x: a.x + dx * t, z: a.z + dz * t };
+    const d = Math.hypot(p.x - q.x, p.z - q.z);
+    if (d < bd) {
+      bd = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
 /** Sensor order: front L-outer, L-inner, R-inner, R-outer, then rear in the same order. */
 export function pdcSensors(spec: VehicleSpec): PdcSensor[] {
   const hw = spec.width / 2;
@@ -30,7 +49,12 @@ export function pdcSensors(spec: VehicleSpec): PdcSensor[] {
   const back = -spec.rearOverhang;
   const c = spec.chamfer;
   const inner = hw * 0.34;
-  const mk = (id: string, isFront: boolean, x: number, z: number, aim: number): PdcSensor => ({ id, front: isFront, x, z, aim });
+  // Sensors sit on the body outline (corner ones on the rounded bumper corner).
+  const body = footprintLocal(spec);
+  const mk = (id: string, isFront: boolean, x: number, z: number, aim: number): PdcSensor => {
+    const p = closestOnOutline(body, { x, z });
+    return { id, front: isFront, x: p.x, z: p.z, aim };
+  };
   const oa = (48 * Math.PI) / 180;
   return [
     mk('FLo', true, hw - c * 0.5, front - c * 0.5, oa),

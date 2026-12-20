@@ -1,10 +1,11 @@
-// Planar collision: chamfered-OBB vehicle footprint vs convex obstacles using
+// Planar collision: vehicle body outline (outlines.ts) vs convex obstacles using
 // the Separating Axis Theorem. Returns penetration normal/depth and an exact
 // contact point. Curbs are a separate class of obstacle that only the tire
 // contact patches can touch (the body overhangs a 0.15 m curb).
 
 import { ackermannAngles, localToWorld, type Pose } from './ackermann';
-import type { VehicleSpec } from '../levels/vehicles';
+import type { CarSpec, ModelId, VehicleSpec } from '../levels/vehicles';
+import { BODY_OUTLINES, outlinePolygon } from './outlines';
 
 export interface Vec2 {
   x: number;
@@ -72,6 +73,12 @@ export function orientedRect(cx: number, cz: number, heading: number, width: num
   return chamferedLocal(hw, -hl, hl, chamfer).map((p) => localToWorld(pose, p.x, p.z));
 }
 
+/** A parked / passing car of model `id` stretched to a `width` × `length` box centered at (cx, cz). */
+export function carOutline(id: ModelId, cx: number, cz: number, heading: number, width: number, length: number): Polygon {
+  const pose = { x: cx, z: cz, heading };
+  return outlinePolygon(id, width / 2, -length / 2, length / 2).map((p) => localToWorld(pose, p.x, p.z));
+}
+
 /** Regular polygon approximation of a circle (bollards, round columns). */
 export function circlePoly(cx: number, cz: number, r: number, n = 10): Polygon {
   const out: Polygon = [];
@@ -103,12 +110,16 @@ function chamferedLocal(hw: number, back: number, front: number, c: number): Pol
   ];
 }
 
-/** Local-space chamfered body outline (octagon) relative to the rear axle. */
-export function footprintLocal(spec: VehicleSpec, margin = 0): Polygon {
-  const hw = spec.width / 2 + margin;
-  const back = -spec.rearOverhang - margin;
-  const front = spec.wheelbase + spec.frontOverhang + margin;
-  return chamferedLocal(hw, back, front, spec.chamfer + margin * 0.4);
+/**
+ * Local-space body outline relative to the rear axle: the model's measured
+ * top-down shape (see outlines.ts), or a chamfered box for unknown specs.
+ */
+export function footprintLocal(spec: VehicleSpec | CarSpec, margin = 0): Polygon {
+  const hw = spec.width / 2;
+  const back = -spec.rearOverhang;
+  const front = spec.wheelbase + spec.frontOverhang;
+  if (spec.id in BODY_OUTLINES) return outlinePolygon(spec.id, hw, back, front, margin);
+  return chamferedLocal(hw + margin, back - margin, front + margin, spec.chamfer + margin * 0.4);
 }
 
 /** World-space chamfered OBB of the vehicle body. */

@@ -1,11 +1,15 @@
-// Gamepad-style on-screen thumbsticks for touch screens.
-//   Left stick (bottom-left): horizontal steering. The ring around it shows the
-//   front-wheel angle, so you always know where the wheels point.
-//   Right stick (bottom-right): one vertical drive axis. Up = forward, the
-//   centre band (or letting go) = smooth stop and hold, down = reverse.
-// Each stick follows its own pointerId, so both thumbs work at once. Values go
-// straight into engine.input.sticks (the 60 Hz loop reads them); the puck is
-// moved by writing its style directly, so dragging never re-renders React.
+// On-screen driving controls for touch screens.
+//   Steering wheel (bottom-left): grab it anywhere and turn it round with your
+//   thumb; it turns 1:1 with the finger, up to the car's full lock (about 1.5
+//   turns each way, re-grip to go further). The drawn wheel always shows the
+//   real hand-wheel angle — 12 o'clock stripe, outer arc = share of full lock,
+//   readout in the middle. Let go and it stays put, like a real wheel (it
+//   self-centres slowly while rolling forward); double-tap to straighten it.
+//   Drive stick (bottom-right): one vertical axis. Up = forward, the centre
+//   band (or letting go) = smooth stop and hold, down = reverse.
+// Each control follows its own pointerId, so both thumbs work at once. Values
+// go straight into engine.input (the 60 Hz loop reads them); the visuals are
+// written to the DOM directly from a rAF loop, so they never re-render React.
 
 import { useEffect, useRef } from 'react';
 import type { Engine } from '../game/engine';
@@ -13,7 +17,6 @@ import type { Gear } from '../physics/ackermann';
 import { STICK, driveZone } from '../game/input';
 import { maxWheelAngle } from '../levels/vehicles';
 
-const STEER_TRAVEL = 58; // px from centre to full lock
 const DRIVE_TRAVEL = 70; // px from centre to full throttle
 
 type Axis = 'x' | 'y';
@@ -75,43 +78,162 @@ function useStick(engine: Engine, axis: Axis, travel: number, onValue: (v: numbe
 
 /** Arc from 12 o'clock, swept left (counter-clockwise) for left lock and right for right lock. */
 function wheelArc(frac: number, r: number) {
-  const sweep = Math.max(-1, Math.min(1, frac)) * 140;
+  const sweep = Math.max(-1, Math.min(1, frac)) * 150;
   const a0 = -90;
   const a1 = -90 - sweep;
   const pt = (a: number) => `${(Math.cos((a * Math.PI) / 180) * r).toFixed(2)} ${(Math.sin((a * Math.PI) / 180) * r).toFixed(2)}`;
   return { d: `M${pt(a0)} A${r} ${r} 0 0 ${sweep > 0 ? 0 : 1} ${pt(a1)}`, end: pt(a1).split(' ').map(Number) };
 }
 
-export function DualSticks({ engine, steerDeg, gear, holding }: { engine: Engine; steerDeg: number; gear: Gear; holding: boolean }) {
-  const steer = useStick(engine, 'x', STEER_TRAVEL, (v, held) => {
-    engine.input.sticks.x = v;
-    engine.input.sticks.xHeld = held;
-  });
+const DOUBLE_TAP_MS = 320;
+
+/** Touch steering wheel driving engine.input.wheel. */
+function SteeringWheel({ engine }: { engine: Engine }) {
+  const root = useRef<HTMLDivElement>(null);
+  const rim = useRef<SVGGElement>(null);
+  const arcOn = useRef<SVGPathElement>(null);
+  const arcTip = useRef<SVGCircleElement>(null);
+  const readout = useRef<HTMLSpanElement>(null);
+  const g = useRef({ id: null as number | null, last: 0, target: 0, turned: 0, lastTap: -Infinity, centering: false });
+
+  // Draw the real wheel angle every frame.
+  useEffect(() => {
+    let raf = 0;
+    let shown = NaN;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const a = engine.steerWheelNow;
+      if (a === shown) return;
+      shown = a;
+      const deg = (a * 180) / Math.PI;
+      const lock = (maxWheelAngle(engine.vehicleSpec) * 180) / Math.PI;
+      rim.current?.setAttribute('transform', `rotate(${(-deg).toFixed(2)})`);
+      const arc = wheelArc(deg / lock, 70);
+      const on = Math.abs(deg) > 1;
+      if (arcOn.current) {
+        arcOn.current.setAttribute('d', on ? arc.d : '');
+        arcOn.current.classList.toggle('full', Math.abs(deg) > lock - 2);
+      }
+      arcTip.current?.setAttribute('cx', String(arc.end[0]));
+      arcTip.current?.setAttribute('cy', String(arc.end[1]));
+      if (readout.current) readout.current.textContent = Math.abs(deg) < 2 ? '0°' : `${deg > 0 ? 'L' : 'R'} ${Math.round(Math.abs(deg))}°`;
+      root.current?.classList.toggle('straight', Math.abs(deg) < 2);
+    };
+    tick();
+    return () => cancelAnimationFrame(raf);
+  }, [engine]);
+
+  useEffect(
+    () => () => {
+      engine.input.wheel.held = false;
+    },
+    [engine],
+  );
+
+  const angleOf = (e: React.PointerEvent) => {
+    const r = root.current!.getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2);
+    const dy = e.clientY - (r.top + r.height / 2);
+    return { a: Math.atan2(dy, dx), r: Math.hypot(dx, dy) };
+  };
+  const release = (e: React.PointerEvent) => {
+    const s = g.current;
+    if (s.id !== e.pointerId) return;
+    s.id = null;
+    root.current?.classList.remove('active');
+    engine.input.wheel.held = false;
+    // A tap (no real turn) may be the first half of a double tap.
+    s.lastTap = s.turned < 0.12 && !s.centering ? performance.now() : -Infinity;
+  };
+
+  return (
+    <div
+      className="wheel-ctl"
+      ref={root}
+      aria-label="Steering wheel: turn it round with your thumb; double-tap to straighten"
+      onPointerDown={(e) => {
+        const s = g.current;
+        if (s.id !== null) return;
+        e.preventDefault();
+        s.id = e.pointerId;
+        root.current!.setPointerCapture(e.pointerId);
+        root.current!.classList.add('active');
+        engine.sfx.unlock();
+        engine.onAction({ type: 'drive' }); // takes the wheel back from the Auto-Demo
+        const p = angleOf(e);
+        s.last = p.a;
+        s.turned = 0;
+        s.target = engine.steerWheelNow; // grabbing never jerks the wheel
+        s.centering = performance.now() - s.lastTap < DOUBLE_TAP_MS;
+        if (s.centering) {
+          engine.input.wheel.center = true;
+          engine.input.wheel.held = false;
+        } else {
+          engine.input.wheel.target = s.target;
+          engine.input.wheel.held = true;
+        }
+      }}
+      onPointerMove={(e) => {
+        const s = g.current;
+        if (s.id !== e.pointerId) return;
+        const p = angleOf(e);
+        if (p.r < 14) return; // too close to the hub to read a direction
+        let d = p.a - s.last;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        s.last = p.a;
+        s.turned += Math.abs(d);
+        if (s.centering) {
+          if (s.turned < 0.12) return;
+          // Turned after all: hand control back to the finger.
+          s.centering = false;
+          engine.input.wheel.center = false;
+          s.target = engine.steerWheelNow;
+        }
+        const lim = maxWheelAngle(engine.vehicleSpec);
+        // Screen angles grow clockwise; clockwise = turn right = negative.
+        s.target = Math.max(-lim, Math.min(lim, s.target - d));
+        engine.input.wheel.target = s.target;
+        engine.input.wheel.held = true;
+      }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <svg viewBox="-80 -80 160 160" aria-hidden>
+        <circle r="70" className="arc-track" />
+        <path ref={arcOn} className="arc-on" />
+        <circle ref={arcTip} cx="0" cy="-70" r="5" className="arc-tip" />
+        <g ref={rim}>
+          <circle r="54" className="wheel-rim" />
+          <circle r="54" className="wheel-rim-hi" />
+          <path d="M-50 4 L-16 8 L-16 -4 L-50 -8 Z" className="wheel-spoke" />
+          <path d="M50 4 L16 8 L16 -4 L50 -8 Z" className="wheel-spoke" />
+          <path d="M-7 16 L7 16 L6 50 L-6 50 Z" className="wheel-spoke" />
+          <circle r="19" className="wheel-hub" />
+          <path d="M-9 -60.5 A61 61 0 0 1 9 -60.5 L8.2 -47.4 A48 48 0 0 0 -8.2 -47.4 Z" className="wheel-mark" />
+        </g>
+      </svg>
+      <span className="wheel-readout" ref={readout}>
+        0°
+      </span>
+    </div>
+  );
+}
+
+export function DualSticks({ engine, gear, holding }: { engine: Engine; gear: Gear; holding: boolean }) {
   const drive = useStick(engine, 'y', DRIVE_TRAVEL, (v, held) => {
     engine.input.sticks.y = v;
     engine.input.sticks.yHeld = held;
     if (drive.root.current) drive.root.current.dataset.zone = held ? driveZone(v) : 'brake';
   });
 
-  const lock = (maxWheelAngle(engine.vehicleSpec) * 180) / Math.PI;
-  const arc = wheelArc(steerDeg / lock, 66);
   const band = STICK.driveBand * DRIVE_TRAVEL;
 
   return (
     <>
-      <div className="stick stick-steer" ref={steer.root} {...steer.handlers} aria-label="Steering stick: slide left or right">
-        <div className="stick-base">
-          <svg className="stick-arc" viewBox="-75 -75 150 150" aria-hidden>
-            <circle r="66" className="arc-track" />
-            {Math.abs(steerDeg) > 1 && <path d={arc.d} className="arc-on" />}
-            <circle cx={arc.end[0]} cy={arc.end[1]} r="5" className="arc-tip" />
-          </svg>
-          <span className="stick-hint l">◀</span>
-          <span className="stick-hint r">▶</span>
-          <div className="stick-groove x" />
-          <div className="stick-puck" ref={steer.puck} />
-        </div>
-      </div>
+      <SteeringWheel engine={engine} />
 
       <button
         className={`park-btn ${gear === 'P' ? 'on' : ''}`}

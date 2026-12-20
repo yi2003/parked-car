@@ -8,7 +8,7 @@ import { useEffect, useState } from 'react';
 import type { Engine, HudState } from '../game/engine';
 import { SCENARIOS, getScenario } from '../levels/scenarios';
 import { VEHICLE_LIST, type VehicleId } from '../levels/vehicles';
-import { CAMERA_LABELS } from '../render/cameraRig';
+import { CAMERA_LABELS, VIEW_LABELS } from '../render/cameraRig';
 import { Icon } from './icons';
 import { PdcDisplay } from './widgets';
 import { ChallengePanel, LearnPanel, fmtTime } from './panels';
@@ -161,6 +161,9 @@ export function MobileMenu({ engine, hud, onClose, onHelp }: { engine: Engine; h
           </button>
           <button className={`btn ${hud.trafficOn ? 'on' : ''}`} onClick={() => engine.setTraffic(!hud.trafficOn)} aria-pressed={hud.trafficOn}>
             {hud.trafficOn ? 'Traffic on' : 'Traffic off'}
+          </button>
+          <button className="btn" onClick={() => engine.onAction({ type: 'view' })} title="Driver view width">
+            Driver view: {VIEW_LABELS[hud.viewWidth]}
           </button>
           {hud.lastReplay && (
             <button className="btn" onClick={run(() => engine.watchReplay())}>

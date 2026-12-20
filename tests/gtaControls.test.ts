@@ -3,6 +3,7 @@ import { FIXED_DT, MAX_FORWARD_SPEED, MAX_REVERSE_SPEED } from '../src/physics/a
 import { AUTO_SHIFT_DELAY, InputManager } from '../src/game/input';
 import { Simulation } from '../src/game/simulation';
 import { buildScenario, getScenario } from '../src/levels/scenarios';
+import { maxWheelAngle } from '../src/levels/vehicles';
 
 /** Drive the real simulation with the keyboard mapping (no DOM: keys are set directly). */
 function rig() {
@@ -40,7 +41,7 @@ describe('keyboard: hold to move, release to stop', () => {
       });
       expect(sim.state.gear).toBe('D');
       expect(v05).toBeGreaterThan(0.3); // responsive
-      expect(v05).toBeLessThan(2.5); // but no launch
+      expect(v05).toBeLessThan(1.2); // but a gentle, parking-speed build-up
       expect(sim.state.v).toBeLessThanOrEqual(MAX_FORWARD_SPEED + 1e-9);
       expect(sim.state.v).toBeGreaterThan(MAX_FORWARD_SPEED * 0.85);
 
@@ -63,7 +64,7 @@ describe('keyboard: hold to move, release to stop', () => {
     }
   });
 
-  it('a quick tap of W / S nudges the car a few dozen centimetres, then it settles at 0', () => {
+  it('a quick tap of W / S nudges the car a few centimetres, then it settles at 0', () => {
     for (const [key, sign] of [
       ['KeyW', 1],
       ['ArrowDown', -1],
@@ -75,8 +76,8 @@ describe('keyboard: hold to move, release to stop', () => {
       const settle = run([], 2, () => sim.state.v === 0);
       expect(settle).toBeLessThan(0.8);
       const moved = Math.hypot(sim.state.x - start.x, sim.state.z - start.z);
-      expect(moved).toBeGreaterThan(0.1);
-      expect(moved).toBeLessThan(0.5);
+      expect(moved).toBeGreaterThan(0.02);
+      expect(moved).toBeLessThan(0.12);
       expect(sim.state.gear).toBe(sign > 0 ? 'D' : 'R');
       run([], 1);
       expect(sim.state.v).toBe(0);
@@ -93,7 +94,7 @@ describe('keyboard: hold to move, release to stop', () => {
     h.up(ev);
     run([], 2, () => sim.state.v === 0 && sim.state.z !== z);
     expect(sim.state.v).toBe(0);
-    expect(sim.state.z - z).toBeGreaterThan(0.1);
+    expect(sim.state.z - z).toBeGreaterThan(0.02);
   });
 
   it('holding S from a standstill reverses in R at once (capped); releasing stops cleanly', () => {
@@ -145,6 +146,21 @@ describe('keyboard: hold to move, release to stop', () => {
 
     expect(sim.shifts).toBe(2);
     expect(interlocks).toEqual([]);
+  });
+
+  it('A / D: a tap turns the wheel a little, holding speeds up to reach full lock', () => {
+    const { sim, run } = rig();
+    run([], 0.5);
+    run(['KeyA'], 0.1);
+    const tap = sim.state.steerWheel;
+    expect(tap).toBeGreaterThan(0);
+    expect(tap).toBeLessThan((20 * Math.PI) / 180);
+    run([], 0.3);
+    expect(sim.state.steerWheel).toBe(tap); // no drift at a standstill
+    run(['ArrowRight'], 0.1);
+    expect(sim.state.steerWheel).toBeCloseTo(0, 1);
+    run(['KeyD'], 3);
+    expect(sim.state.steerWheel).toBeCloseTo(-maxWheelAngle(sim.spec), 3);
   });
 
   it('Space is an instant stop and never flips the gear; W/S leave P and N directly', () => {

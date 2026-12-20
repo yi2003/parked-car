@@ -12,6 +12,23 @@ export type CameraMode = 'top' | 'chase' | 'cockpit' | 'orbit';
 export const CAMERA_MODES: CameraMode[] = ['top', 'chase', 'cockpit', 'orbit'];
 export const CAMERA_LABELS: Record<CameraMode, string> = { top: 'Top-down', chase: 'Chase', cockpit: 'Driver', orbit: 'Orbit' };
 
+/** Driver-view field of view: horizontal angle, with a per-level cap on the vertical one (portrait screens). */
+export type ViewWidth = 'normal' | 'wide' | 'ultra';
+export const VIEW_WIDTHS: ViewWidth[] = ['normal', 'wide', 'ultra'];
+export const VIEW_LABELS: Record<ViewWidth, string> = { normal: 'Normal', wide: 'Wide', ultra: 'Ultra-wide' };
+const VIEW_HFOV: Record<ViewWidth, number> = { normal: 104, wide: 118, ultra: 130 };
+const VIEW_VMAX: Record<ViewWidth, number> = { normal: 95, wide: 110, ultra: 122 };
+
+/** Vertical FOV (degrees) for the driver camera at this aspect ratio. */
+export function cockpitFov(aspect: number, width: ViewWidth): number {
+  const h = (VIEW_HFOV[width] * Math.PI) / 360;
+  const v = (Math.atan(Math.tan(h) / aspect) * 360) / Math.PI;
+  return Math.max(60, Math.min(VIEW_VMAX[width], v));
+}
+
+/** Automatic look into the turn at full lock (rad), like a driver turning their head. */
+export const AUTO_LOOK_MAX = 0.26;
+
 export interface InsetRect {
   id: 'mirrorL' | 'mirrorR' | 'mirrorRear' | 'backup';
   x: number; // CSS px from the left
@@ -87,6 +104,11 @@ export class CameraRig {
   topZoom = 20;
   glance = 0; // -1 left, +1 right
   private glanceSmooth = 0;
+  /** Driver-view width setting, and the automatic look into turns (smoothed, rad, + = left). */
+  viewWidth: ViewWidth = 'wide';
+  autoLook = true;
+  private autoYaw = 0;
+  private aspect = 16 / 9;
   private chasePos = new THREE.Vector3();
   private chaseLook = new THREE.Vector3();
   private chaseInit = false;
@@ -211,14 +233,24 @@ export class CameraRig {
       c.aspect = a;
       c.updateProjectionMatrix();
     }
-    this.cockpit.fov = a < 0.8 ? 88 : 72;
-    this.cockpit.updateProjectionMatrix();
+    this.aspect = a;
+    this.applyViewWidth();
     this.updateTopFrustum(w, h);
     this.hudCam.left = 0;
     this.hudCam.right = w;
     this.hudCam.top = h;
     this.hudCam.bottom = 0;
     this.hudCam.updateProjectionMatrix();
+  }
+
+  setViewWidth(w: ViewWidth) {
+    this.viewWidth = w;
+    this.applyViewWidth();
+  }
+
+  private applyViewWidth() {
+    this.cockpit.fov = cockpitFov(this.aspect, this.viewWidth);
+    this.cockpit.updateProjectionMatrix();
   }
 
   private updateTopFrustum(w = this.canvas.clientWidth, h = this.canvas.clientHeight) {
@@ -289,17 +321,20 @@ export class CameraRig {
       this.chase.lookAt(this.chaseLook.clone().sub(center).applyAxisAngle(up, -this.look.yaw).add(center));
     } else if (this.mode === 'cockpit') {
       this.glanceSmooth += (this.glance - this.glanceSmooth) * (1 - Math.exp(-dt * 8));
+      // Look into the turn when driving forward (a slow, head-like follow of the front wheels).
+      const want = this.autoLook && dir > 0 ? THREE.MathUtils.clamp(steer * 0.5, -AUTO_LOOK_MAX, AUTO_LOOK_MAX) : 0;
+      this.autoYaw += (want - this.autoYaw) * (1 - Math.exp(-dt * 1.5));
       const a = rig.anchors.cam_driver;
       a.updateWorldMatrix(true, false);
       a.getWorldPosition(this.cockpit.position);
       const q = new THREE.Quaternion();
       a.getWorldQuaternion(q);
       // Anchors look along +Z; three.js cameras look along -Z.
-      const yaw = Math.PI - this.glanceSmooth * 1.15 - this.look.yaw;
+      const yaw = Math.PI - this.glanceSmooth * 1.15 - this.look.yaw + this.autoYaw;
       q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15 + this.look.pitch, yaw, 0, 'YXZ')));
       this.cockpit.quaternion.copy(q);
       // Lean the head when glancing so the B-pillar does not fill the view.
-      this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12));
+      this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12 + this.autoYaw * 0.1));
     } else {
       const t = new THREE.Vector3();
       rig.pivot.getWorldPosition(t);

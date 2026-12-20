@@ -9,7 +9,7 @@
 // bumper the player is about to reverse with. Pure logic, no rendering; the
 // replay sim drives the same objects as puppets.
 
-import { aabbOf, aabbOverlap, orientedRect, satCollide, type AABB, type Obstacle, type Polygon, type Vec2 } from '../physics/collision';
+import { aabbOf, aabbOverlap, carOutline, orientedRect, satCollide, type AABB, type Obstacle, type Polygon, type Vec2 } from '../physics/collision';
 import { bodyCenterOffset, MODEL_SPECS, type CarSpec, type ModelId } from '../levels/vehicles';
 import type { ParkingTarget } from '../levels/scenarios';
 import type { SimEvent } from './simulation';
@@ -264,7 +264,7 @@ export class TrafficCar {
   }
 
   poly(): Polygon {
-    return orientedRect(this.x, this.z, this.heading, this.width, this.length, 0.22);
+    return carOutline(this.spec.id, this.x, this.z, this.heading, this.width, this.length);
   }
 
   place(s: number) {

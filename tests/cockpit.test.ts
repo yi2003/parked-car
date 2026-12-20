@@ -199,3 +199,22 @@ describe('cockpit display model', () => {
     expect(cockpit.state.hazard).toBe(true);
   });
 });
+
+describe('driver view width', () => {
+  const hfov = (v: number, aspect: number) => (Math.atan(Math.tan((v * Math.PI) / 360) * aspect) * 360) / Math.PI;
+  it('Normal keeps the old desktop view; Wide / Ultra-wide show more to the sides on every screen', async () => {
+    const { cockpitFov } = await import('../src/render/cameraRig');
+    // 16:9 desktop: Normal ≈ the previous 72° vertical (104° across).
+    expect(cockpitFov(16 / 9, 'normal')).toBeCloseTo(72, 0);
+    for (const aspect of [16 / 9, 932 / 430, 844 / 390, 390 / 844]) {
+      const n = hfov(cockpitFov(aspect, 'normal'), aspect);
+      const w = hfov(cockpitFov(aspect, 'wide'), aspect);
+      const u = hfov(cockpitFov(aspect, 'ultra'), aspect);
+      expect(w).toBeGreaterThan(n + 8);
+      expect(u).toBeGreaterThan(w + 8);
+      expect(u).toBeLessThanOrEqual(130.5);
+    }
+    // Portrait used to see only ~48° across at 88° vertical; Wide now shows ~67°.
+    expect(hfov(cockpitFov(390 / 844, 'wide'), 390 / 844)).toBeGreaterThan(64);
+  });
+});

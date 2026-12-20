@@ -9,8 +9,9 @@
 // standstill, so they go through the normal interlock and count as gear
 // changes like manual ones.
 //
-// The keyboard pedal starts at a crawl and builds while held (a quick tap is
-// stretched to a short pulse, so it nudges the car a few dozen centimetres);
+// The keyboard pedal starts at a crawl and builds slowly while held (a quick
+// tap is stretched to a short pulse, so it nudges the car several centimetres);
+// A/D turn the wheel gently at first and speed up while held;
 // the stick / gamepad pedal follows the deflection (slight push = crawl, full
 // push = top parking speed). The left stick's X is a steering-wheel target
 // (deadzone + precision curve, springs back to centre on release).
@@ -26,6 +27,7 @@ export type Action =
   | { type: 'backup' }
   | { type: 'mute' }
   | { type: 'traffic' }
+  | { type: 'view' }
   | { type: 'demo' }
   | { type: 'drive' }; // any driving key (takes over from the Auto-Demo)
 
@@ -35,7 +37,10 @@ const AUTO_SHIFT_SPEED = 0.05;
 export const AUTO_SHIFT_DELAY = 0.15;
 
 /** Keyboard pedal: starts at a crawl, builds to full while held; a tap lasts at least NUDGE_TIME. */
-export const KB = { start: 0.3, rise: 0.75, nudgeTime: 0.34 } as const;
+export const KB = { start: 0.1, rise: 0.22, nudgeTime: 0.2 } as const;
+
+/** Keyboard steering: a tap turns the wheel gently, holding builds to `max` of the full rate over `ramp` s. */
+export const KB_STEER = { start: 0.25, max: 0.8, ramp: 0.9 } as const;
 
 /** Stick tuning shared by the on-screen sticks and gamepads. */
 export const STICK = {
@@ -74,6 +79,9 @@ export class InputManager {
   private tapped = new Set<string>();
   private kbThrottle = 0;
   private kbBrake = 0;
+  /** How long A/D (←/→) has been held in the current direction. */
+  private kbSteerHold = 0;
+  private kbSteerDir = 0;
   /** Direction of the current keyboard press and how long it has lasted (for tap nudges). */
   private kbDir: 0 | 1 | -1 = 0;
   private kbPress = 0;
@@ -87,6 +95,14 @@ export class InputManager {
    * −1 … +1 with + = right; y: right stick, +1 = full forward, −1 = full reverse.
    */
   sticks = { enabled: false, x: 0, y: 0, xHeld: false, yHeld: false };
+  /**
+   * On-screen steering wheel (replaces the left stick's X): while held, `target`
+   * is the hand-wheel angle (rad, + = left) the finger has turned it to; let go
+   * and the wheel stays where it is, like a real one. `center` asks for an
+   * automatic return to straight ahead (double tap).
+   */
+  wheel = { held: false, target: 0, center: false };
+  private wheelMode = false;
   /** Last gamepad reading (null when none is connected). */
   pad: { x: number; y: number } | null = null;
   private padButtons: boolean[] = [];
@@ -104,6 +120,7 @@ export class InputManager {
   /** Show/hide the on-screen sticks. While shown they own steering and pedals until a key is pressed. */
   setSticks(enabled: boolean) {
     this.sticks = { enabled, x: 0, y: 0, xHeld: false, yHeld: false };
+    this.wheel = { held: false, target: 0, center: false };
     if (enabled) this.steerSrc = this.driveSrc = 'stick';
     else {
       if (this.steerSrc === 'stick') this.steerSrc = 'kb';
@@ -169,6 +186,8 @@ export class InputManager {
         return this.onAction({ type: 'backup' });
       case 'KeyM':
         return this.onAction({ type: 'mute' });
+      case 'KeyV':
+        return this.onAction({ type: 'view' });
       case 'KeyT':
         return this.onAction({ type: 'traffic' });
       case 'KeyP':
@@ -212,9 +231,15 @@ export class InputManager {
     this.glance = this.has('KeyZ') ? -1 : this.has('KeyX') ? 1 : 0;
     this.pollGamepad();
     if (left || right) this.steerSrc = 'kb';
-    else if (this.sticks.enabled && this.sticks.xHeld) this.steerSrc = 'stick';
+    else if (this.sticks.enabled && (this.sticks.xHeld || this.wheel.held || this.wheel.center)) this.steerSrc = 'stick';
+    if (this.wheel.held || this.wheel.center) this.wheelMode = true;
+    else if (this.sticks.xHeld) this.wheelMode = false;
+    if (left || right) this.wheel.center = false;
     if (fwd || back || handbrake) this.driveSrc = 'kb';
     else if (this.sticks.enabled && this.sticks.yHeld) this.driveSrc = 'stick';
+    const steerDir = (left ? 1 : 0) - (right ? 1 : 0);
+    this.kbSteerHold = steerDir !== 0 && steerDir === this.kbSteerDir ? this.kbSteerHold + dt : 0;
+    this.kbSteerDir = steerDir;
     const steer = this.steerCommand(left, right, currentWheel);
 
     this.stoppedFor = v === 0 ? this.stoppedFor + dt : 0;
@@ -270,8 +295,23 @@ export class InputManager {
   }
 
   private steerCommand(left: boolean, right: boolean, currentWheel: number): DriverInput['steer'] {
-    if (left || right) return { mode: 'rate', value: (left ? 1 : 0) - (right ? 1 : 0) };
+    if (left || right) {
+      const gain = Math.min(KB_STEER.max, KB_STEER.start + ((KB_STEER.max - KB_STEER.start) * this.kbSteerHold) / KB_STEER.ramp);
+      return { mode: 'rate', value: ((left ? 1 : 0) - (right ? 1 : 0)) * gain };
+    }
     if (this.steerSrc === 'kb') return { mode: 'target', value: currentWheel, active: false };
+    if (this.steerSrc === 'stick' && this.wheelMode) {
+      const lim = maxWheelAngle(this.spec());
+      if (this.wheel.held) {
+        this.wheel.center = false;
+        return { mode: 'target', value: Math.max(-lim, Math.min(lim, this.wheel.target)), active: true };
+      }
+      if (this.wheel.center) {
+        if (Math.abs(currentWheel) < 1e-3) this.wheel.center = false;
+        else return { mode: 'target', value: 0, active: true };
+      }
+      return { mode: 'target', value: currentWheel, active: false };
+    }
     // Sticks: the wheel follows the stick and springs back to centre when it is released.
     const x = this.steerSrc === 'pad' ? (this.pad?.x ?? 0) : this.sticks.xHeld ? this.sticks.x : 0;
     return { mode: 'target', value: -steerCurve(x) * maxWheelAngle(this.spec()), active: true };

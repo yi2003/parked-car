@@ -69,6 +69,12 @@ A-pillars (the exterior `.glb` is untouched):
   column stalks, shifter with lit P R N D strip, console, seats, fabric A-pillars, visors,
   interior mirror, door cards and wipers.
 
+The view width cycles Normal / **Wide** (default) / Ultra-wide with `V`, the **View** pill or the
+mobile menu (remembered per device). It is set as a horizontal angle — about 104° / 118° / 130° —
+so phones in portrait get a much wider view too. Driving forward, the camera also turns gently
+into the turn (up to ~15° at full lock), like a driver turning their head; `Z`/`X` and dragging
+still look further around.
+
 Everything follows the simulation state, so the Auto-Demo and replays animate it too. Turn
 signals light automatically when the wheel is past ~170° below 15 km/h, and hazards flash for
 4 s after each new repair item. The cockpit stays under 15k triangles and about 25 draw calls
@@ -92,19 +98,24 @@ and is hidden from the mirror and backup feeds.
 ## Controls
 Hold to move, release to stop: hold `W`/`↑` to drive forward and `S`/`↓` to reverse; let go and
 the car brakes smoothly to 0 km/h (about 0.35 s from 8 km/h, 0.55 s from 15 km/h) and holds — no
-idle creep. A quick tap nudges it about 20 cm. Speed builds progressively to 20 km/h forward and
+idle creep. A quick tap nudges it about 5 cm. Speed builds gently (about 5 km/h after 1 s, 10 km/h
+after 2 s) up to 20 km/h forward and
 10 km/h in reverse. Asking for the other direction while rolling stops first, pauses 0.15 s at
 zero, then flips D/R by itself (from P or N it shifts at once), with the reverse lights and backup
-camera following. `Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
+camera following. `A/D` `←/→` turn the wheel gently at first (a tap is a ~15° correction) and speed up while held ·
+`Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
-`C` camera · `Z/X` glance · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
+`C` camera · `Z/X` glance · `V` driver-view width · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
 Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), Y cycles the camera.
 
 ## Mobile
-Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-stick layout:
-- **Left thumbstick** (bottom-left): steering. It has an 8 % deadzone and a `|x|^1.35` curve, so small
-  moves give fine control and the edge is full lock. Let go and the wheel returns to centre at its
-  normal rate. The ring around the stick shows the current wheel angle.
+Phones and tablets (coarse pointer, or any window under 900 px wide) get a steering wheel and a drive stick:
+- **Steering wheel** (bottom-left): put a thumb anywhere on it and turn it round; it turns 1:1 with the
+  finger up to the car's full lock (about 1.5 turns each way — re-grip to keep going). Grabbing never
+  jerks it. The drawn wheel always shows the real hand-wheel angle: the stripe at the top (green when
+  straight), the outer arc fills toward full lock (orange at the stop), and the middle reads e.g. `L 270°`.
+  Let go and it stays where it is, like a real wheel (it self-centres slowly when rolling forward);
+  double-tap it to straighten automatically.
 - **Right thumbstick** (bottom-right), one vertical axis:
   - up: forward, target speed proportional to deflection (a slight push crawls, full push is 20 km/h);
   - the centre band (|y| ≤ 0.18) or letting go: the same smooth stop as the keyboard, then hold;
@@ -132,7 +143,7 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-
 | Module | Responsibility |
 |---|---|
 | `src/physics/ackermann.ts` | Exact-arc bicycle model at 60 Hz. Ackermann wheel angles, rate-limited steering (2.75–3 turns lock-to-lock, slower dry-steer, caster return only when rolling forward), P/R/N/D with a hold-to-move / release-to-stop speed governor (no creep) and interlock, visual suspension spring |
-| `src/physics/collision.ts` | Chamfered-OBB footprint, convex SAT (normal, depth, contact point), tire patches vs curbs |
+| `src/physics/collision.ts`, `outlines.ts` | Car footprints from each model's measured top-down body outline (rounded bumper corners, so what you see is what you hit), convex SAT (normal, depth, contact point), tire patches vs curbs |
 | `src/physics/sensors.ts` | 8-sensor ultrasonic PDC with ray fans, zones and beep cadence |
 | `src/game/input.ts` | Keyboard (hold to move, tap to nudge), on-screen stick and Gamepad API mapping to pedals/steering, with automatic D/R at a standstill |
 | `src/game/simulation.ts` | Fixed-step world: collision response (bisected stop point), curb soft-stop vs curb rash, damage billing, Learn-mode diagnostics |

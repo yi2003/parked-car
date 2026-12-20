@@ -2,9 +2,9 @@
 // vehicle spec (parallel gaps are "car length + clearance"), so Learn Mode can
 // run any car in any level while Challenge Mode uses the scenario's own car.
 
-import { aabbOf, circlePoly, orientedRect, type Curb, type Obstacle, type ObstacleKind, type Polygon, type Vec2 } from '../physics/collision';
+import { aabbOf, carOutline, circlePoly, orientedRect, type Curb, type Obstacle, type ObstacleKind, type Polygon, type Vec2 } from '../physics/collision';
 import type { Pose } from '../physics/ackermann';
-import { bodyCenterOffset, VEHICLES, type VehicleId, type VehicleSpec } from './vehicles';
+import { bodyCenterOffset, modelForObstacle, VEHICLES, type VehicleId, type VehicleSpec } from './vehicles';
 import type { TrafficConfig, TrafficLaneDef, TrafficStyleId } from '../game/traffic';
 import { dressLot, dressStreet, type Dressing } from './dressing';
 
@@ -200,7 +200,13 @@ export function poseForBodyCenter(spec: VehicleSpec, cx: number, cz: number, hea
 
 export function obstacleFromDef(d: ObstacleDef): Obstacle {
   const s = d.shape;
-  const poly = s.type === 'box' ? orientedRect(s.cx, s.cz, s.heading, s.w, s.l, d.kind === 'car' || d.kind === 'luxury' || d.kind === 'npc' ? 0.22 : 0) : circlePoly(s.cx, s.cz, s.r);
+  const car = d.kind === 'car' || d.kind === 'luxury';
+  const poly =
+    s.type !== 'box'
+      ? circlePoly(s.cx, s.cz, s.r)
+      : car
+        ? carOutline(modelForObstacle(d.id, d.kind, s.l), s.cx, s.cz, s.heading, s.w, s.l) // the shape the renderer draws
+        : orientedRect(s.cx, s.cz, s.heading, s.w, s.l, d.kind === 'npc' ? 0.22 : 0);
   return { id: d.id, kind: d.kind, label: d.label, poly, height: d.height, cost: d.cost, aabb: aabbOf(poly) };
 }
 

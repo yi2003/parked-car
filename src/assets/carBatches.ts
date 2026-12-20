@@ -117,14 +117,4 @@ export function batchMaterials() {
   };
 }
 
-/**
- * Pick a model for a parked-car obstacle footprint: luxury → coupe; others
- * vary deterministically between the classes whose length is close.
- */
-export function modelForObstacle(id: string, kind: string, length: number): ModelId {
-  if (kind === 'luxury') return 'coupe';
-  const options = (['sedan', 'suv', 'hatchback'] as const).filter((m) => Math.abs(MODEL_SPECS[m].length - length) < 0.45);
-  let h = 0;
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return options.length ? options[h % options.length] : 'sedan';
-}
+export { modelForObstacle } from '../levels/vehicles';

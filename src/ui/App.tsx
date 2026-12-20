@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Engine, type HudState } from '../game/engine';
 import { SCENARIOS, getScenario } from '../levels/scenarios';
 import { VEHICLE_LIST, turningCircle, type VehicleId } from '../levels/vehicles';
-import { CAMERA_LABELS } from '../render/cameraRig';
+import { CAMERA_LABELS, VIEW_LABELS } from '../render/cameraRig';
 import { Cluster, InsetFrames, PdcDisplay, Toast } from './widgets';
 import { DualSticks } from './DualSticks';
 import { MobileMenu, MobileStatus, MobileTopBar } from './MobileHud';
@@ -150,7 +150,7 @@ function Hud({ engine }: { engine: Engine }) {
           </div>
         </>
       )}
-      {sticks && <DualSticks engine={engine} steerDeg={hud.steerDeg} gear={hud.gear} holding={hud.holding} />}
+      {sticks && <DualSticks engine={engine} gear={hud.gear} holding={hud.holding} />}
       {menu && mobile && <MobileMenu engine={engine} hud={hud} onClose={() => setMenu(false)} onHelp={() => setHelp(true)} />}
       {hud.result && (
         <ResultCard
@@ -206,6 +206,11 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
         <button className="pill" onClick={() => engine.onAction({ type: 'camera' })} title="Cycle camera (C)">
           <Icon name="camera" /> {CAMERA_LABELS[hud.camera]}
         </button>
+        {hud.camera === 'cockpit' && (
+          <button className="pill" onClick={() => engine.onAction({ type: 'view' })} title="Driver view width: Normal / Wide / Ultra-wide (V)">
+            View: {VIEW_LABELS[hud.viewWidth]}
+          </button>
+        )}
         {learn && (
           <button className={`pill ${hud.overlays ? 'on' : ''}`} onClick={() => engine.setOverlays(!hud.overlays)} title="Learn overlays (H)">
             Guides
