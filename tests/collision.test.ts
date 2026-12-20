@@ -93,8 +93,8 @@ describe('SAT collision', () => {
       // Angle toward the curb (to the right) in the empty gap.
       Object.assign(sim.state, { x: curbX + 2.6, z: -2.2, heading: -0.5 });
       sim.state.v = throttle ? 1.6 : 0.4;
-      // Slow case: feather the brake against idle creep (~2 km/h).
-      sim.input = { throttle, brake: throttle ? 0 : 0.2, steer: { mode: 'rate', value: 0 } };
+      // Slow case: a light pedal (~2 km/h).
+      sim.input = { throttle: throttle || 0.1, brake: 0, steer: { mode: 'rate', value: 0 } };
       for (let i = 0; i < 200; i++) sim.step(FIXED_DT);
       expect(sim.bill).toBe(expectBill);
       expect(sim.markers.some((m) => m.kind === 'curb')).toBe(true);

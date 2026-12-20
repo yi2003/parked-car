@@ -35,7 +35,7 @@ function rig(cfg = LANE, playerPose = { x: 0, z: 0, heading: 0 }) {
 
 const rearOf = (poly: Polygon) => Math.min(...poly.map((p) => p.z));
 
-/** One physics step with the player's foot on the brake (an idle car in D would creep away). */
+/** One physics step with the player's car held on the brake. */
 function held(sim: Simulation) {
   sim.input = { throttle: 0, brake: 1, steer: { mode: 'rate', value: 0 } };
   sim.step(FIXED_DT);

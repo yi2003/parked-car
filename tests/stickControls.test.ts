@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { FIXED_DT } from '../src/physics/ackermann';
+import { FIXED_DT, MAX_FORWARD_SPEED, MAX_REVERSE_SPEED } from '../src/physics/ackermann';
 import { InputManager, STICK, drivePedal, driveZone, steerCurve } from '../src/game/input';
 import { Simulation } from '../src/game/simulation';
 import { buildScenario, getScenario } from '../src/levels/scenarios';
@@ -121,13 +121,54 @@ describe('dual-stick driving', () => {
     keys.add('KeyW');
     run({}, 2);
     keys.clear();
-    // Keyboard owns the pedals now: releasing W coasts/creeps instead of the stick's hold.
     expect(sim.state.v).toBeGreaterThan(0.5);
-    run({}, 0.5);
-    expect(sim.state.v).toBeGreaterThan(0.5);
-    // Touching the drive stick again hands control back.
-    run({ y: 0 }, 6, () => sim.state.v === 0);
+    // Keyboard owns the pedals now; letting go of W stops the same way.
+    run({}, 1);
     expect(sim.state.v).toBe(0);
+    // Touching the drive stick again hands control back.
+    run({ y: 0.6 }, 1.5);
+    expect(sim.state.v).toBeGreaterThan(0.5);
+    run({ y: 0 }, 1, () => sim.state.v === 0);
+    expect(sim.state.v).toBe(0);
+  });
+
+  it('speed follows the deflection both ways, and letting go stops cleanly with no creep', () => {
+    const { sim, run } = rig();
+    const settled: number[] = [];
+    for (const y of [0.35, 0.7, 1]) {
+      run({ y }, 4);
+      settled.push(sim.state.v);
+    }
+    // Slight push crawls, full push reaches the forward cap.
+    expect(settled[0]).toBeGreaterThan(0.1);
+    expect(settled[0]).toBeLessThan(1.2);
+    expect(settled[1]).toBeGreaterThan(settled[0] + 0.5);
+    expect(settled[2]).toBeCloseTo(MAX_FORWARD_SPEED, 2);
+    let minV = Infinity;
+    const t0 = sim.time;
+    run({}, 3, () => sim.state.v === 0);
+    const stopT = sim.time - t0;
+    expect(stopT).toBeLessThan(0.8);
+    run({}, 2, undefined);
+    minV = Math.min(minV, sim.state.v);
+    expect(sim.state.v).toBe(0);
+    expect(minV).toBe(0);
+
+    const back: number[] = [];
+    for (const y of [-0.4, -1]) {
+      run({ y }, 4);
+      back.push(sim.state.v);
+    }
+    expect(sim.state.gear).toBe('R');
+    expect(back[0]).toBeLessThan(0);
+    expect(back[0]).toBeGreaterThan(back[1] + 0.5);
+    expect(back[1]).toBeCloseTo(-MAX_REVERSE_SPEED, 2);
+    const t1 = sim.time;
+    run({ y: 0.05 }, 3, () => sim.state.v === 0); // inside the centre band
+    expect(sim.time - t1).toBeLessThan(0.6);
+    const z = sim.state.z;
+    run({}, 2);
+    expect(sim.state.z).toBe(z);
   });
 });
 
@@ -155,7 +196,7 @@ describe('gamepad', () => {
       };
       axes[0] = 0.4; // gentle right (full lock would run into the curb)
       axes[3] = -0.8; // stick pushed up (gamepads report up as negative)
-      run(2);
+      run(1.5);
       expect(sim.state.v).toBeGreaterThan(0.5);
       expect(sim.state.steerWheel).toBeLessThan(-0.5);
       axes[0] = 0;

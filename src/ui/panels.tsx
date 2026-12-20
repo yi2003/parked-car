@@ -156,7 +156,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
         {touch ? (
           <ul>
             <li><b>Left stick</b>: slide left / right to steer. Small moves are fine-grained; the edge is full lock. Let go and the wheel returns to centre. The arc around it shows where the front wheels point.</li>
-            <li><b>Right stick</b>: push up to drive forward, pull down to reverse. The centre band (or letting go) brakes and holds the car. Asking for the other direction while rolling brakes to a stop first, then switches D / R by itself.</li>
+            <li><b>Right stick</b>: push up to drive forward, pull down to reverse — the further you push, the faster (a slight push crawls). Let go (or rest in the centre band) and the car stops smoothly and holds. Asking for the other direction while rolling stops first, then switches D / R by itself.</li>
             <li><b>P</b> (above the right stick): park. Shift to P inside the green space to finish.</li>
             <li>Top bar: menu (levels, cars, Auto-Demo, traffic on/off), camera, guide lines, restart. Drag the 3D view to look around.</li>
             <li>A Bluetooth / USB gamepad works the same way: left stick steers, right stick drives, Y switches the camera.</li>
@@ -165,9 +165,9 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
           <table className="keys">
             <tbody>
               <tr><td>A / D · ← / →</td><td>Steer (hold to turn the wheel)</td></tr>
-              <tr><td>W · ↑</td><td>Drive forward (brakes while reversing)</td></tr>
-              <tr><td>S · ↓</td><td>Brake — keep holding once stopped to reverse</td></tr>
-              <tr><td>Space</td><td>Handbrake</td></tr>
+              <tr><td>W · ↑</td><td>Hold to drive forward (tap to nudge; stops first if reversing)</td></tr>
+              <tr><td>S · ↓</td><td>Hold to reverse (tap to nudge; stops first if rolling forward)</td></tr>
+              <tr><td>Space</td><td>Handbrake (instant stop)</td></tr>
               <tr><td>Mouse drag</td><td>Look around (chase / driver view)</td></tr>
               <tr><td>1 2 3 4 · Q / E</td><td>P R N D manually (interlock: &lt; 1.5 km/h)</td></tr>
               <tr><td>C</td><td>Cycle camera: top / chase / driver / orbit</td></tr>
@@ -176,14 +176,14 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
               <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>
               <tr><td>R · M · T</td><td>Reset · Mute · Traffic on/off</td></tr>
               <tr><td>Mouse wheel</td><td>Zoom top-down view</td></tr>
-              <tr><td>Gamepad</td><td>Left stick steers · right stick: up forward, centre brake, down reverse · Y camera</td></tr>
+              <tr><td>Gamepad</td><td>Left stick steers · right stick: up forward, centre stop, down reverse · Y camera</td></tr>
               <tr><td>REC · Replay</td><td>Record a video · watch the last attempt (top bar)</td></tr>
             </tbody>
           </table>
         )}
         <p className="muted">
-          Release the brake in D or R and the car creeps like a real automatic. The wheel never snaps — plan your turns. Finish by
-          shifting to P inside the green space.
+          Hold to move, release to stop: let go of the pedal and the car brakes smoothly to 0 km/h and holds. The gearbox picks
+          D or R for you. The wheel never snaps — plan your turns. Finish by shifting to P inside the green space.
         </p>
         <button className="btn primary" onClick={onClose}>
           Let's drive

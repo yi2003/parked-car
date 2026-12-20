@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ackermannAngles,
   createVehicleState,
-  CREEP_SPEED,
+  autoStopDecel,
+  KMH,
   FIXED_DT,
   idleInput,
   integratePose,
@@ -113,14 +114,51 @@ describe('steering dynamics', () => {
 });
 
 describe('transmission', () => {
-  it('creeps to ~5 km/h in D and R with the brake released', () => {
+  it('has no idle creep: stationary in D and R with no pedal', () => {
     for (const gear of ['D', 'R'] as const) {
       const s = createVehicleState({ x: 0, z: 0, heading: 0 }, gear);
       for (let i = 0; i < 600; i++) updateDrivetrain(s, idleInput(), FIXED_DT);
-      expect(Math.abs(s.v)).toBeGreaterThan(CREEP_SPEED * 0.85);
-      expect(Math.abs(s.v)).toBeLessThanOrEqual(CREEP_SPEED * 1.01);
-      expect(Math.sign(s.v)).toBe(gear === 'D' ? 1 : -1);
+      expect(s.v).toBe(0);
     }
+  });
+
+  it('releasing the pedal stops smoothly from parking speeds in 0.35–0.6 s', () => {
+    for (const [kmh, lo, hi] of [
+      [8, 0.25, 0.45],
+      [15, 0.45, 0.62],
+    ] as const) {
+      const s = createVehicleState({ x: 0, z: 0, heading: 0 }, 'D');
+      s.v = kmh * KMH;
+      let t = 0;
+      let prevA = 0;
+      let maxJerkStep = 0;
+      while (s.v > 0 && t < 3) {
+        const a = updateDrivetrain(s, idleInput(), FIXED_DT);
+        if (t > 0) maxJerkStep = Math.max(maxJerkStep, Math.abs(a - prevA));
+        prevA = a;
+        t += FIXED_DT;
+      }
+      expect(s.v).toBe(0);
+      expect(t).toBeGreaterThan(lo);
+      expect(t).toBeLessThan(hi);
+      // The last bit eases off (no slam into zero).
+      expect(autoStopDecel(0)).toBeLessThan(3);
+      expect(maxJerkStep).toBeLessThan(6);
+      // And it stays stopped.
+      for (let i = 0; i < 120; i++) updateDrivetrain(s, idleInput(), FIXED_DT);
+      expect(s.v).toBe(0);
+    }
+  });
+
+  it('a partial pedal settles on a proportional speed without overshoot', () => {
+    const s = createVehicleState({ x: 0, z: 0, heading: 0 }, 'R');
+    let peak = 0;
+    for (let i = 0; i < 600; i++) {
+      updateDrivetrain(s, { ...idleInput(), throttle: 0.4 }, FIXED_DT);
+      peak = Math.max(peak, -s.v);
+    }
+    expect(-s.v).toBeCloseTo(0.4 * MAX_REVERSE_SPEED, 3);
+    expect(peak).toBeLessThanOrEqual(0.4 * MAX_REVERSE_SPEED + 1e-9);
   });
 
   it('holds still on a light brake and in P/N', () => {

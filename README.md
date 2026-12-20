@@ -90,12 +90,15 @@ and is hidden from the mirror and backup feeds.
   the DOM HUD and the blinking REC indicator never appear in the file.
 
 ## Controls
-GTA-style: `W`/`↑` drives forward, `S`/`↓` brakes, and holding `S` after the car stops
-shifts into R and reverses (`S` is then the throttle and `W` the brake; holding `W` at a
-standstill returns to D). `Space` handbrake · drag the mouse to look around in chase/driver
+Hold to move, release to stop: hold `W`/`↑` to drive forward and `S`/`↓` to reverse; let go and
+the car brakes smoothly to 0 km/h (about 0.35 s from 8 km/h, 0.55 s from 15 km/h) and holds — no
+idle creep. A quick tap nudges it about 20 cm. Speed builds progressively to 20 km/h forward and
+10 km/h in reverse. Asking for the other direction while rolling stops first, pauses 0.15 s at
+zero, then flips D/R by itself (from P or N it shifts at once), with the reverse lights and backup
+camera following. `Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
 `C` camera · `Z/X` glance · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
-Gamepad: left stick X steers, right stick Y drives (up forward, centre brake, down reverse), Y cycles the camera.
+Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), Y cycles the camera.
 
 ## Mobile
 Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-stick layout:
@@ -103,11 +106,11 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-
   moves give fine control and the edge is full lock. Let go and the wheel returns to centre at its
   normal rate. The ring around the stick shows the current wheel angle.
 - **Right thumbstick** (bottom-right), one vertical axis:
-  - up: forward, throttle proportional to deflection;
-  - the centre band (|y| ≤ 0.18) or letting go: brake, then hold the car;
-  - down: reverse.
+  - up: forward, target speed proportional to deflection (a slight push crawls, full push is 20 km/h);
+  - the centre band (|y| ≤ 0.18) or letting go: the same smooth stop as the keyboard, then hold;
+  - down: reverse, proportional up to 10 km/h.
 
-  Asking for the other direction while rolling brakes to a stop first, then switches D/R by itself.
+  Asking for the other direction while rolling stops first, then switches D/R by itself.
   **P** next to it parks.
 - Each stick tracks its own `pointerId`, so both thumbs work at once. Scrolling, pinch-zoom,
   double-tap zoom, text selection and long-press menus are all blocked.
@@ -128,10 +131,10 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a dual-
 ## Architecture
 | Module | Responsibility |
 |---|---|
-| `src/physics/ackermann.ts` | Exact-arc bicycle model at 60 Hz. Ackermann wheel angles, rate-limited steering (2.75–3 turns lock-to-lock, slower dry-steer, caster return only when rolling forward), P/R/N/D with creep and interlock, visual suspension spring |
+| `src/physics/ackermann.ts` | Exact-arc bicycle model at 60 Hz. Ackermann wheel angles, rate-limited steering (2.75–3 turns lock-to-lock, slower dry-steer, caster return only when rolling forward), P/R/N/D with a hold-to-move / release-to-stop speed governor (no creep) and interlock, visual suspension spring |
 | `src/physics/collision.ts` | Chamfered-OBB footprint, convex SAT (normal, depth, contact point), tire patches vs curbs |
 | `src/physics/sensors.ts` | 8-sensor ultrasonic PDC with ray fans, zones and beep cadence |
-| `src/game/input.ts` | Keyboard (GTA-style), on-screen stick and Gamepad API mapping to pedals/steering, with automatic D/R at a standstill |
+| `src/game/input.ts` | Keyboard (hold to move, tap to nudge), on-screen stick and Gamepad API mapping to pedals/steering, with automatic D/R at a standstill |
 | `src/game/simulation.ts` | Fixed-step world: collision response (bisected stop point), curb soft-stop vs curb rash, damage billing, Learn-mode diagnostics |
 | `src/game/traffic.ts` | Ambient traffic: lane paths with rounded corners and curvature speed caps, seeded spawning, lookahead braking, hold lines, horn and flash with cooldown, Auto-Demo hold, replay puppets |
 | `src/levels/dressing.ts` | Street and lot props laid out in sidewalk bands (curbside, furniture, facade) around driveways, trees, lamps and the target space |

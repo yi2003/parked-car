@@ -1,5 +1,6 @@
 // Kinematic Ackermann vehicle model, steering dynamics, automatic transmission
-// with idle creep + gear interlock, and a visual-only suspension micro-spring.
+// with hold-to-move / release-to-stop + gear interlock, and a visual-only
+// suspension micro-spring.
 //
 // Planar conventions (shared by every physics module):
 //   world ground plane = (x, z), heading θ measured from +Z toward +X,
@@ -11,7 +12,6 @@ import { maxSteerRad, maxWheelAngle, steeringRatio, type CarSpec, type VehicleSp
 
 export const FIXED_DT = 1 / 60;
 export const KMH = 1 / 3.6;
-export const CREEP_SPEED = 5 * KMH;
 export const MAX_FORWARD_SPEED = 20 * KMH;
 export const MAX_REVERSE_SPEED = 10 * KMH;
 export const INTERLOCK_SPEED = 1.5 * KMH;
@@ -20,11 +20,27 @@ export const INTERLOCK_SPEED = 1.5 * KMH;
 export const STEER_RATE_ROLLING = (620 * Math.PI) / 180;
 export const STEER_RATE_STATIONARY = (430 * Math.PI) / 180;
 
-const CREEP_ACCEL = 1.1;
-const THROTTLE_ACCEL = 2.6;
-const BRAKE_DECEL = 7.5;
+/**
+ * Drive governor: the pedal (0 … 1) sets a target speed (pedal × top speed in
+ * the selected direction); the car accelerates toward it progressively and,
+ * with the pedal released in D or R, brakes itself smoothly to a full stop and
+ * holds there — no idle creep, no endless coasting.
+ */
+/** Pull from rest (m/s²), easing toward top speed (progressive, never runs away). */
+export const LAUNCH_ACCEL = 2.8;
+const TOP_ACCEL = 1.6;
+/** Approach gain toward the target speed (1/s): smooth arrival, no overshoot. */
+const SPEED_GAIN = 3.5;
+/** Release-to-stop: up to 8.5 m/s², easing to 2 m/s² over the last ~0.5 m/s (no jolt). */
+export const AUTO_STOP_DECEL = 8.5;
+const AUTO_STOP_FLOOR = 2;
+const AUTO_STOP_SLOPE = 12;
+const BRAKE_DECEL = 9;
 const ROLLING_RESIST = 0.12;
 const PARK_PAWL_DECEL = 12;
+
+/** Release-to-stop deceleration at `excess` m/s above the target speed. */
+export const autoStopDecel = (excess: number) => Math.min(AUTO_STOP_DECEL, AUTO_STOP_FLOOR + AUTO_STOP_SLOPE * excess);
 
 export type Gear = 'P' | 'R' | 'N' | 'D';
 export const GEARS: Gear[] = ['P', 'R', 'N', 'D'];
@@ -186,20 +202,28 @@ export function updateDrivetrain(state: VehicleState, input: DriverInput, dt: nu
   const brake = clamp(input.brake, 0, 1);
   const dir = state.gear === 'D' ? 1 : state.gear === 'R' ? -1 : 0;
 
-  let drive = 0;
+  let v1 = state.v;
   if (dir !== 0) {
-    const along = dir * state.v; // speed in the selected direction
     const vmax = dir > 0 ? MAX_FORWARD_SPEED : MAX_REVERSE_SPEED;
-    // Torque-converter idle creep (fades out as it approaches ~5 km/h).
-    if (along < CREEP_SPEED) drive += dir * CREEP_ACCEL * Math.min(1, (CREEP_SPEED - along) / (CREEP_SPEED * 0.6));
-    // Progressive throttle curve with soft cap.
-    if (throttle > 0) drive += dir * Math.pow(throttle, 1.4) * THROTTLE_ACCEL * Math.min(1, Math.max(0, (vmax - along) / (0.2 * vmax)));
+    const along = dir * state.v; // speed in the selected direction
+    const target = throttle * vmax;
+    if (along < target) {
+      // Progressive pull toward the target (strongest from rest, easing on arrival).
+      const cap = LAUNCH_ACCEL - (LAUNCH_ACCEL - TOP_ACCEL) * clamp(along / vmax, 0, 1);
+      v1 += dir * Math.min(cap, SPEED_GAIN * (target - along)) * dt;
+      if (dir * v1 > target) v1 = dir * target;
+    } else {
+      // Above the target (or rolling the wrong way): governed braking down to it.
+      const goal = along < 0 ? 0 : target;
+      const excess = Math.abs(along - goal);
+      const step = autoStopDecel(excess) * dt;
+      v1 = excess <= step ? dir * goal : v1 - Math.sign(v1 - dir * goal) * step;
+    }
   }
 
-  let resist = ROLLING_RESIST + 0.006 * state.v * state.v + Math.pow(brake, 1.3) * BRAKE_DECEL;
+  let resist = Math.pow(brake, 1.3) * BRAKE_DECEL;
+  if (dir === 0) resist += ROLLING_RESIST + 0.006 * state.v * state.v; // N coasts, P is held by the pawl
   if (state.gear === 'P') resist += PARK_PAWL_DECEL;
-
-  let v1 = state.v + drive * dt;
   const r = resist * dt;
   v1 = Math.abs(v1) <= r ? 0 : v1 - Math.sign(v1) * r;
   v1 = clamp(v1, -MAX_REVERSE_SPEED, MAX_FORWARD_SPEED);

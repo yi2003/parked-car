@@ -2,7 +2,7 @@
 //   Left stick (bottom-left): horizontal steering. The ring around it shows the
 //   front-wheel angle, so you always know where the wheels point.
 //   Right stick (bottom-right): one vertical drive axis. Up = forward, the
-//   centre band (or letting go) = brake and hold, down = reverse.
+//   centre band (or letting go) = smooth stop and hold, down = reverse.
 // Each stick follows its own pointerId, so both thumbs work at once. Values go
 // straight into engine.input.sticks (the 60 Hz loop reads them); the puck is
 // moved by writing its style directly, so dragging never re-renders React.
@@ -123,11 +123,11 @@ export function DualSticks({ engine, steerDeg, gear, holding }: { engine: Engine
         P
       </button>
 
-      <div className="stick stick-drive" ref={drive.root} data-zone="brake" {...drive.handlers} aria-label="Drive stick: up forward, centre brake, down reverse">
+      <div className="stick stick-drive" ref={drive.root} data-zone="brake" {...drive.handlers} aria-label="Drive stick: up forward, centre stop, down reverse">
         <div className="stick-slot">
           <span className="zone-label fwd">▲ FWD</span>
           <div className="zone-band" style={{ height: band * 2 }} />
-          <span className={`zone-label brake ${holding ? 'lit' : ''}`}>● BRAKE</span>
+          <span className={`zone-label brake ${holding ? 'lit' : ''}`}>● STOP</span>
           <span className="zone-label rev">▼ REV</span>
           <div className="stick-puck" ref={drive.puck} />
         </div>
