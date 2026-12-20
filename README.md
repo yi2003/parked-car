@@ -11,6 +11,14 @@ npm test         # physics, collision and 8-scenario Auto-Demo verification
 npm run build
 ```
 
+## Screenshots
+
+| Chase camera (Mall 90° Reverse Bay) | Driver camera while reversing |
+|---|---|
+| ![Chase camera view of the mall parking lot](docs/screenshots/chase-view.png) | ![Driver view while reversing, with mirrors and backup camera](docs/screenshots/driver-view.png) |
+| **Replay mode with timeline and tire-path trail** | **Top-down camera (Mall 90° Reverse Bay)** |
+| ![Replay mode with the playback bar, collision markers and cyan tire-path trail](docs/screenshots/replay-mode.png) | ![Top-down view of the mall parking bays](docs/screenshots/top-down-view.png) |
+
 ## Modes
 - **Learn**: top-down orthographic view. Overlays show 4-wheel Ackermann path ribbons,
   the front-overhang swing (red) and rear cut-in (yellow) zones, and rear-axle,
