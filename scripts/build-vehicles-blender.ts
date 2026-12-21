@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { NodeIO, type Node } from '@gltf-transform/core';
 import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import draco3d from 'draco3dgltf';
-import { MODEL_SPECS, type ModelId } from '../src/levels/vehicles';
+import { MODEL_SPECS, VEHICLES, type ModelId } from '../src/levels/vehicles';
+import { pdcSensors } from '../src/physics/sensors';
 
 const LIMIT = 500 * 1024;
 const here = dirname(fileURLToPath(import.meta.url));
@@ -33,7 +34,12 @@ if (!ids.length) {
 
 const tmp = mkdtempSync(join(tmpdir(), 'parksim-vehicles-'));
 const specsFile = join(tmp, 'specs.json');
-writeFileSync(specsFile, JSON.stringify(MODEL_SPECS));
+// Drivable cars also get their park-distance sensor positions, so models that show the
+// sensors (es200) put them exactly where the game measures from.
+const withPdc = Object.fromEntries(
+  Object.entries(MODEL_SPECS).map(([id, spec]) => [id, id in VEHICLES ? { ...spec, pdc: pdcSensors(VEHICLES[id as keyof typeof VEHICLES]) } : spec]),
+);
+writeFileSync(specsFile, JSON.stringify(withPdc));
 const run = spawnSync(blender, ['-b', '--factory-startup', '--python-exit-code', '1', '-P', script, '--', '--specs', specsFile, '--out', outDir, ...ids], {
   stdio: ['ignore', 'pipe', 'inherit'],
   encoding: 'utf8',

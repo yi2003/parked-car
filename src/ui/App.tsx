@@ -5,6 +5,7 @@ import { VEHICLE_LIST, turningCircle, type VehicleId } from '../levels/vehicles'
 import { CAMERA_LABELS, VIEW_LABELS } from '../render/cameraRig';
 import { Cluster, InsetFrames, PdcDisplay, Toast } from './widgets';
 import { DualSticks } from './DualSticks';
+import { HeadCam } from './HeadCam';
 import { MobileMenu, MobileStatus, MobileTopBar } from './MobileHud';
 import { ChallengePanel, Help, LearnPanel } from './panels';
 import { ResultCard } from './ResultCard';
@@ -151,6 +152,7 @@ function Hud({ engine }: { engine: Engine }) {
         </>
       )}
       {sticks && <DualSticks engine={engine} gear={hud.gear} holding={hud.holding} />}
+      <HeadCam engine={engine} status={hud.head} />
       {menu && mobile && <MobileMenu engine={engine} hud={hud} onClose={() => setMenu(false)} onHelp={() => setHelp(true)} />}
       {hud.result && (
         <ResultCard
@@ -211,6 +213,13 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
             View: {VIEW_LABELS[hud.viewWidth]}
           </button>
         )}
+        <button
+          className={`pill ${hud.head === 'off' || hud.head === 'denied' || hud.head === 'error' ? '' : 'on'}`}
+          onClick={() => engine.onAction({ type: 'head' })}
+          title="Head tracking with your webcam: turn your head to look around in the driver's view (F)"
+        >
+          Head track
+        </button>
         {learn && (
           <button className={`pill ${hud.overlays ? 'on' : ''}`} onClick={() => engine.setOverlays(!hud.overlays)} title="Learn overlays (H)">
             Guides

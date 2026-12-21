@@ -25,6 +25,7 @@ npm run build
   B-pillar and mirror sightlines. Guided steps follow each maneuver. The **Auto-Demo**
   plays a solved, collision-free maneuver with play/pause, 0.5×/1×/2× and a scrubbable
   timeline. Any vehicle works in any scenario. Contacts are explained in plain driving terms.
+  The roster: compact hatchback, midsize sedan, **Lexus ES 200**, midsize SUV and full-size pickup.
 - **Challenge**: 8 scenarios, each with a fixed vehicle. Contacts
   add itemized repair bills. Shift to **P** inside the space to be graded S–F on
   centering, heading, curb distance, gear shifts, time and repairs. The result card
@@ -75,10 +76,30 @@ so phones in portrait get a much wider view too. Driving forward, the camera als
 into the turn (up to ~15° at full lock), like a driver turning their head; `Z`/`X` and dragging
 still look further around.
 
+**Head tracking** (`F`, the **Head track** pill, or the mobile menu): the webcam / front camera
+follows your head. Turn your head a little to the right and the driver's view turns right — amplified,
+so about 28° of head turn looks ~85° to the side (out of the passenger window at the car next to you),
+with a small dead zone so the view stays steady when you look at the screen. It calibrates
+"straight ahead" when it starts (**Re-centre** redoes that), eases back if it loses your face, and while
+you look out of a side window that side's mirror picture moves out of the way. It runs MediaPipe's
+face landmarker in the browser; the runtime and model are served by the app itself and no camera
+image leaves the device.
+
 Everything follows the simulation state, so the Auto-Demo and replays animate it too. Turn
 signals light automatically when the wheel is past ~170° below 15 km/h, and hazards flash for
 4 s after each new repair item. The cockpit stays under 15k triangles and about 25 draw calls
 and is hidden from the mirror and backup feeds.
+
+## Lexus ES 200
+A real car, built to its published numbers: 4975 × 1865 × 1445 mm, 2870 mm wheelbase,
+215/55 R17, 5.8 m minimum turning radius. The Blender model has the spindle grille, the number
+plate on the boot lid under a chrome garnish, and the four flush sensors in each bumper.
+- **Parking sensors** sit exactly where the game measures from (the Blender build takes their
+  positions from `pdcSensors`). They use the Lexus detection ranges: front centre ≈ 1.0 m,
+  corners ≈ 0.6 m, rear centre ≈ 1.5 m.
+- **Backup camera**: the camera anchor is the lens in the garnish (centred, ≈ 0.8 m up, pitched
+  34° down). The image is mirrored like a real backup display, and the 0.5 / 1 / 2 m guide lines
+  are drawn on the ground in the world, so they land at the true distance behind the bumper.
 
 ## Replay & video
 - **Replay**: every attempt is recorded automatically (60 Hz keyframes, capped at the last 3 minutes).
@@ -105,7 +126,7 @@ zero, then flips D/R by itself (from P or N it shifts at once), with the reverse
 camera following. `A/D` `←/→` turn the wheel gently at first (a tap is a ~15° correction) and speed up while held ·
 `Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
-`C` camera · `Z/X` glance · `V` driver-view width · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
+`C` camera · `Z/X` glance · `V` driver-view width · `F` head tracking (webcam) · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
 Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), Y cycles the camera.
 
 ## Mobile
@@ -144,7 +165,7 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a steer
 |---|---|
 | `src/physics/ackermann.ts` | Exact-arc bicycle model at 60 Hz. Ackermann wheel angles, rate-limited steering (2.75–3 turns lock-to-lock, slower dry-steer, caster return only when rolling forward), P/R/N/D with a hold-to-move / release-to-stop speed governor (no creep) and interlock, visual suspension spring |
 | `src/physics/collision.ts`, `outlines.ts` | Car footprints from each model's measured top-down body outline (rounded bumper corners, so what you see is what you hit), convex SAT (normal, depth, contact point), tire patches vs curbs |
-| `src/physics/sensors.ts` | 8-sensor ultrasonic PDC with ray fans, zones and beep cadence |
+| `src/physics/sensors.ts` | 8-sensor PDC: each sensor reports the exact gap between its stretch of bumper (body outline) and the nearest obstacle in front of it, within its range; zones and beep cadence |
 | `src/game/input.ts` | Keyboard (hold to move, tap to nudge), on-screen stick and Gamepad API mapping to pedals/steering, with automatic D/R at a standstill |
 | `src/game/simulation.ts` | Fixed-step world: collision response (bisected stop point), curb soft-stop vs curb rash, damage billing, Learn-mode diagnostics |
 | `src/game/traffic.ts` | Ambient traffic: lane paths with rounded corners and curvature speed caps, seeded spawning, lookahead braking, hold lines, horn and flash with cooldown, Auto-Demo hold, replay puppets |

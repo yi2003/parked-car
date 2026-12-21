@@ -332,3 +332,34 @@ select option { background: #18222e; }
 }
 .m-sheet .panel-head { min-height: 44px; }
 .m-sheet .demo-row .btn.small { min-width: 44px; }
+
+/* Webcam head-tracking preview */
+.headcam { position: absolute; z-index: 9; top: 64px; right: 12px; width: 150px; border-radius: 12px; overflow: hidden;
+  background: rgba(10,14,20,0.72); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  font-size: 11px; color: #fff; }
+.headcam-video { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
+.headcam-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); opacity: 0.85; }
+.headcam-scale { position: absolute; left: 10px; right: 10px; bottom: 6px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.25); }
+.headcam-dot { position: absolute; left: 50%; top: -3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #3ea6ff;
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.5); }
+.headcam.noface .headcam-dot, .headcam.calibrating .headcam-dot { background: #ffb000; }
+.headcam-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; padding: 4px 6px; }
+.headcam-read { flex: 1 1 100%; min-width: 0; font-weight: 700; line-height: 1.25; }
+.headcam-read:empty { display: none; }
+.headcam.noface .headcam-read, .headcam.denied .headcam-read, .headcam.error .headcam-read { color: #ffb066; }
+.headcam-btn { border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.1); color: #fff; border-radius: 6px; padding: 2px 6px;
+  font-size: 11px; cursor: pointer; white-space: nowrap; }
+.ui-mobile .headcam { top: auto; right: max(8px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 236px); width: 112px; }
+@media (orientation: portrait) {
+  .ui-mobile .headcam { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 296px); }
+}
+/* Landscape phones: no room for the picture, just a status bar under the mirrors (clear of the PDC and the wheel). */
+@media (orientation: landscape) {
+  .ui-mobile .headcam { bottom: auto; right: auto; top: calc(max(6px, env(safe-area-inset-top)) + 158px);
+    left: calc(max(8px, env(safe-area-inset-left)) + 92px); width: auto; max-width: 300px; }
+  .ui-mobile .headcam-video { aspect-ratio: auto; height: 0; overflow: visible; }
+  .ui-mobile .headcam-video video { display: none; }
+  .ui-mobile .headcam-scale { bottom: auto; top: -2px; }
+  .ui-mobile .headcam-bar { flex-wrap: nowrap; padding-top: 7px; }
+  .ui-mobile .headcam-read { flex: 1 1 auto; white-space: nowrap; }
+}

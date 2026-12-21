@@ -1,9 +1,13 @@
-// 8-sensor ultrasonic park distance control (4 front + 4 rear). Each sensor
-// casts a narrow fan of rays against hard obstacles (curbs sit below the
-// sensor beam). Distances are measured from the bumper skin.
+// 8-sensor ultrasonic park distance control (4 front + 4 rear) against hard
+// obstacles (curbs sit below the sensor beam). Each sensor watches its own
+// stretch of bumper — the body outline split into centre and corner zones —
+// and reports the true gap between that stretch of bumper skin and the
+// nearest obstacle in front of it, so there are no blind spots between
+// sensors and a touch anywhere on the bumper reads 0. A sensor only sees
+// things within its detection range and in front of its bumper zone.
 
-import { localToWorld, type Pose } from './ackermann';
-import { aabbOf, aabbOverlap, footprintLocal, rayPolygon, type Obstacle, type Vec2 } from './collision';
+import { localToWorld, worldToLocal, type Pose } from './ackermann';
+import { aabbOf, aabbOverlap, footprintLocal, type Obstacle, type Vec2 } from './collision';
 import type { VehicleSpec } from '../levels/vehicles';
 
 export const PDC_RANGE = 1.5;
@@ -68,36 +72,117 @@ export function pdcSensors(spec: VehicleSpec): PdcSensor[] {
   ];
 }
 
-const FAN = [-0.42, -0.28, -0.14, 0, 0.14, 0.28, 0.42];
+/** Bumper zone of one sensor: segments of the body outline it covers, with their outward normals. */
+interface Zone {
+  segs: { a: Vec2; b: Vec2; n: Vec2 }[];
+  range: number;
+}
 
-/** Distances (m) for each of the 8 sensors; Infinity when nothing is within range. */
-export function computePdc(spec: VehicleSpec, pose: Pose, obstacles: Obstacle[], range = PDC_RANGE + 0.3): number[] {
+/** Normals within this angle of straight ahead / behind count as bumper (the rest is flank). */
+const BUMPER_ANGLE = (75 * Math.PI) / 180;
+/** An obstacle counts when the gap points within this angle of the bumper's outward normal. */
+const CONE = (65 * Math.PI) / 180;
+
+const zoneCache = new WeakMap<VehicleSpec, Zone[]>();
+
+/** The 8 bumper zones (same order as pdcSensors), in vehicle-local coordinates. */
+export function pdcZones(spec: VehicleSpec): Zone[] {
+  const hit = zoneCache.get(spec);
+  if (hit) return hit;
+  const body = footprintLocal(spec);
   const sensors = pdcSensors(spec);
-  const out: number[] = [];
+  const r = spec.pdcRange;
+  const ranges = r ? [r.frontCorner, r.frontCentre, r.frontCentre, r.frontCorner, r.rearCorner, r.rearCentre, r.rearCentre, r.rearCorner] : new Array(8).fill(PDC_RANGE);
+  // Centre / corner split half-way between the inner and the corner sensor.
+  const split = (Math.abs(sensors[0].x) + Math.abs(sensors[1].x)) / 2;
+  const zones: Zone[] = sensors.map((_, i) => ({ segs: [], range: ranges[i] }));
+  const cosB = Math.cos(BUMPER_ANGLE);
+  for (let i = 0; i < body.length; i++) {
+    const a = body[i];
+    const b = body[(i + 1) % body.length];
+    const len = Math.hypot(b.x - a.x, b.z - a.z);
+    if (len < 1e-6) continue;
+    const n = { x: (b.z - a.z) / len, z: -(b.x - a.x) / len };
+    const front = n.z > cosB;
+    if (!front && n.z > -cosB) continue; // flank
+    // Cut the edge at x = ±split and x = 0 so each piece belongs to exactly one zone.
+    const cuts = [0, 1];
+    for (const xc of [split, 0, -split]) {
+      const t = (xc - a.x) / (b.x - a.x);
+      if (t > 0 && t < 1) cuts.push(t);
+    }
+    cuts.sort((p, q) => p - q);
+    for (let k = 0; k + 1 < cuts.length; k++) {
+      const pa = { x: a.x + (b.x - a.x) * cuts[k], z: a.z + (b.z - a.z) * cuts[k] };
+      const pb = { x: a.x + (b.x - a.x) * cuts[k + 1], z: a.z + (b.z - a.z) * cuts[k + 1] };
+      const mx = (pa.x + pb.x) / 2;
+      const col = mx > split ? 0 : mx > 0 ? 1 : mx > -split ? 2 : 3;
+      zones[(front ? 0 : 4) + col].segs.push({ a: pa, b: pb, n });
+    }
+  }
+  zoneCache.set(spec, zones);
+  return zones;
+}
+
+function closestOnSeg(a: Vec2, b: Vec2, q: Vec2): Vec2 {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / (dx * dx + dz * dz || 1)));
+  return { x: a.x + dx * t, z: a.z + dz * t };
+}
+
+function segsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.z - p.z) - (q.z - p.z) * (r.x - p.x);
+  return o(a, b, c) * o(a, b, d) <= 0 && o(c, d, a) * o(c, d, b) <= 0;
+}
+
+/** Distances (m) for each of the 8 sensors; Infinity when nothing is within that sensor's range. */
+export function computePdc(spec: VehicleSpec, pose: Pose, obstacles: Obstacle[]): number[] {
+  const zones = pdcZones(spec);
+  const reach = Math.max(...zones.map((z) => z.range)) + 0.05;
   const reachBox = aabbOf(
     [
-      localToWorld(pose, spec.width, spec.wheelbase + spec.frontOverhang + range),
-      localToWorld(pose, -spec.width, spec.wheelbase + spec.frontOverhang + range),
-      localToWorld(pose, spec.width, -spec.rearOverhang - range),
-      localToWorld(pose, -spec.width, -spec.rearOverhang - range),
+      localToWorld(pose, spec.width / 2, spec.wheelbase + spec.frontOverhang),
+      localToWorld(pose, -spec.width / 2, spec.wheelbase + spec.frontOverhang),
+      localToWorld(pose, spec.width / 2, -spec.rearOverhang),
+      localToWorld(pose, -spec.width / 2, -spec.rearOverhang),
     ],
-    range,
+    reach,
   );
   const near = obstacles.filter((o) => aabbOverlap(reachBox, o.aabb));
-  for (const s of sensors) {
-    const o = localToWorld(pose, s.x, s.z);
+  // Work in the car's frame: obstacle outlines transformed once.
+  const local = near.map((o) => o.poly.map((p) => worldToLocal(pose, p.x, p.z)));
+  const cosC = Math.cos(CONE);
+  return zones.map((zone) => {
     let best = Infinity;
-    for (const f of FAN) {
-      const a = pose.heading + s.aim + f;
-      const d = { x: Math.sin(a), z: Math.cos(a) };
-      for (const ob of near) {
-        const t = rayPolygon(o, d, ob.poly, range);
-        if (t < best) best = t;
+    for (const poly of local) {
+      for (const { a, b, n } of zone.segs) {
+        for (let i = 0; i < poly.length; i++) {
+          const c = poly[i];
+          const d = poly[(i + 1) % poly.length];
+          if (segsCross(a, b, c, d)) {
+            best = 0;
+            continue;
+          }
+          // Closest pair between the two segments is at one of the four end points.
+          for (const [p, q] of [
+            [closestOnSeg(a, b, c), c],
+            [closestOnSeg(a, b, d), d],
+            [a, closestOnSeg(c, d, a)],
+            [b, closestOnSeg(c, d, b)],
+          ] as const) {
+            const gx = q.x - p.x;
+            const gz = q.z - p.z;
+            const g = Math.hypot(gx, gz);
+            if (g >= best) continue;
+            if (g > 1e-6 && (gx * n.x + gz * n.z) / g < cosC) continue; // beside / behind this zone
+            best = g;
+          }
+        }
       }
     }
-    out.push(best);
-  }
-  return out;
+    return best <= zone.range ? best : Infinity;
+  });
 }
 
 export function pdcZone(d: number): PdcZone {

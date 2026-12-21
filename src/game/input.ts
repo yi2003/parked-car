@@ -28,6 +28,7 @@ export type Action =
   | { type: 'mute' }
   | { type: 'traffic' }
   | { type: 'view' }
+  | { type: 'head' }
   | { type: 'demo' }
   | { type: 'drive' }; // any driving key (takes over from the Auto-Demo)
 
@@ -186,6 +187,8 @@ export class InputManager {
         return this.onAction({ type: 'backup' });
       case 'KeyM':
         return this.onAction({ type: 'mute' });
+      case 'KeyF':
+        return this.onAction({ type: 'head' });
       case 'KeyV':
         return this.onAction({ type: 'view' });
       case 'KeyT':

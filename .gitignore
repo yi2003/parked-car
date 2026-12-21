@@ -2,3 +2,4 @@ node_modules
 dist
 .vercel
 compare-old-vs-blender.png
+public/mediapipe

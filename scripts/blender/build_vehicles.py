@@ -153,6 +153,19 @@ def design_for(s):
             hatch=False, doors=2, cladding=False, roofRails=False, bed=None, spokes=10, rimScale=0.72,
             nose=dict(head=(0.57, 0.085), grille=(0.18, 0.46, 0.3), intake=(0.04, 0.16, 0.7), plate=0.3, wrap=0.14),
             tail=dict(wrap=0.12, y=0.79, h=0.095, vertical=False, plate=0.45, bar=True))
+    if sid == 'es200':
+        # Lexus ES 200: long low hood, coupe-like roofline onto a short deck, spindle grille,
+        # number plate on the boot lid under a chrome garnish that holds the backup camera,
+        # and four flush parking sensors in each bumper.
+        return dict(
+            sill=0.19, bottomFront=0.27, bottomRear=0.36, pFront=8, pRear=10, tumble=0.04, crown=0.05, shoulderR=0.05, charY=0.6, tuck=0.08, haunch=0.04, bumperTrim=0.09,
+            top=[(r, 0.88), (r + 0.06, 0.97), (r + 0.22, 1.0), (-0.45, 1.0), (L * 0.45, 0.97), (L * 0.74, 0.93), (L + 0.3, 0.86), (f - 0.16, 0.78), (f, 0.67)],
+            gh=dict(wsBase=L * 0.73, roofFront=L * 0.4, roofRear=-0.08, rearBase=-0.7, inset=0.985, topInset=0.16),
+            hatch=False, doors=4, cladding=False, roofRails=False, bed=None, spokes=10, rimScale=0.64,
+            nose=dict(head=(0.64, 0.08), grille=(0.08, 0.7, 0.36), intake=(0.03, 0.07, 0.5), plate=0.24, wrap=0.12,
+                      spindle=dict(waist=0.6, waistV=0.62, top=0.82)),
+            tail=dict(wrap=0.12, y=0.87, h=0.12, vertical=False, plate=0.72, bar=False, garnish=True),
+            sensors=True)
     return dict(  # sedan
         sill=0.2, bottomFront=0.3, bottomRear=0.36, pFront=8, pRear=10, tumble=0.035, crown=0.05, shoulderR=0.045, charY=0.62, tuck=0.08, haunch=0.035, bumperTrim=0.1,
         top=[(r, 0.86), (r + 0.06, 0.95), (r + 0.25, 0.99), (-0.5, 1.0), (L * 0.45, 0.975), (L * 0.76, 0.94), (L + 0.3, 0.88), (f - 0.16, 0.82), (f, 0.72)],
@@ -908,7 +921,7 @@ def build_car(spec):
         if kk == nSide - 1:
             m = 'paint' if zone == 'ws' else 'trim'
         if kk == 0:
-            m = 'chrome' if d['doors'] == 2 or sid == 'sedan' else 'trim'
+            m = 'chrome' if d['doors'] == 2 or sid in ('sedan', 'es200') else 'trim'
         if zMid > gh['wsBase'] - 0.1:
             m = 'trim'
         if abs(zMid - zB) < 0.055 and d['doors'] == 4:
@@ -1081,8 +1094,8 @@ def build_car(spec):
             return v + Vector((math.copysign(0.2, p.x), 0, 0))
         return fn
 
-    def plate(surf, py, out):
-        add_patch(details, 'plate', 8, 2, lambda u, v: surf(lerp(-0.26, 0.26, u), py - 0.057 + v * 0.114), 0.012, out, 0.008)
+    def plate(surf, py, out, off=0.012):
+        add_patch(details, 'plate', 8, 2, lambda u, v: surf(lerp(-0.26, 0.26, u), py - 0.057 + v * 0.114), off, out, 0.008)
         # Registration as real extruded font geometry.
         cu = bpy.data.curves.new('plate_text', 'FONT')
         cu.body = 'PARK 3D'
@@ -1098,7 +1111,7 @@ def build_car(spec):
         c = surf(0.0, py)
         if c is not None:
             facing = 0.0 if out.z > 0 else math.pi
-            details.add_mesh('plate_ink', me, xform(c.x, c.y, c.z + out.z * 0.0145, ry=facing))
+            details.add_mesh('plate_ink', me, xform(c.x, c.y, c.z + out.z * (off + 0.0025), ry=facing))
         bpy.data.objects.remove(to, do_unlink=True)
         bpy.data.meshes.remove(me)
         bpy.data.curves.remove(cu)
@@ -1176,32 +1189,63 @@ def build_car(spec):
     g0, g1, gw = d['nose']['grille']
     gx = (W / 2) * gw
     gy0, gy1 = fy(g0), fy(g1)
+    sp = d['nose'].get('spindle')
+    if sp:
+        def spindle_w(v):
+            """Half-width factor of the spindle grille at height v (0 bottom, 1 top): wide at the
+            bottom, pinched at the waist, flaring out again to the top edge."""
+            wv = sp['waistV']
+            if v < wv:
+                return sp['waist'] + (1 - sp['waist']) * ((wv - v) / wv) ** 1.3
+            return sp['waist'] + (sp['top'] - sp['waist']) * ((v - wv) / (1 - wv)) ** 1.3
 
-    def grille_pt(x, y):
-        return front(x * (1 - 0.08 * (y - gy0) / (gy1 - gy0)), y)
+        def sg(u, v, grow=0.0):
+            return front(lerp(-1, 1, u) * (gx * spindle_w(v) + grow), lerp(gy0 - grow, gy1 + grow, v))
 
-    # Recessed grille: a black cavity, gloss slats standing off it, and a proud surround.
-    add_patch(details, 'under', 16, 4, lambda u, v: grille_pt(lerp(-gx, gx, u), lerp(gy0, gy1, v)), 0.003, PZ, 0.004)
-    ns = max(2, round((gy1 - gy0) / 0.045))
-    for b in range(ns):
-        v0, v1 = (b + 0.22) / ns, (b + 0.66) / ns
-        add_patch(details, 'grille', 16, 1, lambda u, v, v0=v0, v1=v1: grille_pt(lerp(-gx, gx, u) * 0.97, lerp(gy0, gy1, lerp(v0, v1, v))), 0.012, PZ, 0.008)
-    surround = 'chrome' if sid in ('sedan', 'pickup') else 'grille'
-    bw = 0.024 if sid == 'pickup' else 0.016
-    add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy1 + v * bw), 0.015, PZ, 0.012)
-    add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy0 - bw + v * bw), 0.015, PZ, 0.012)
-    for sx in (1, -1):
-        add_patch(details, surround, 2, 6, lambda u, v, sx=sx: grille_pt(sx * (gx + u * bw), lerp(gy0, gy1, v)), 0.015, PZ, 0.012)
-    if sid == 'pickup':
-        yb = lerp(gy0, gy1, 0.55)
-        add_patch(details, 'chrome', 16, 1, lambda u, v: grille_pt(lerp(-gx, gx, u), yb - 0.018 + v * 0.036), 0.017, PZ, 0.014)
+        # Black cavity, vertical blades, a chrome frame round the hourglass and a badge.
+        add_patch(details, 'under', 24, 12, lambda u, v: sg(u, v), 0.003, PZ, 0.004)
+        nb = 22
+        for b in range(nb):
+            u0, u1 = (b + 0.3) / nb, (b + 0.7) / nb
+            add_patch(details, 'grille', 1, 12, lambda u, v, u0=u0, u1=u1: sg(lerp(u0, u1, u), lerp(0.03, 0.97, v)), 0.012, PZ, 0.008)
+        for k in range(3):
+            vv = 0.2 + 0.3 * k
+            add_patch(details, 'grille', 24, 1, lambda u, v, vv=vv: sg(lerp(0.02, 0.98, u), vv + v * 0.012), 0.013, PZ, 0.006)
+        fw = 0.018
+        for sx in (1, -1):
+            add_patch(details, 'chrome', 2, 16, lambda u, v, sx=sx: front(sx * (gx * spindle_w(v) + u * fw), lerp(gy0, gy1, v)), 0.016, PZ, 0.012)
+        add_patch(details, 'chrome', 16, 1, lambda u, v: front(lerp(-1, 1, u) * (gx * sp['top'] + fw), gy1 + v * fw), 0.016, PZ, 0.012)
+        add_patch(details, 'chrome', 16, 1, lambda u, v: front(lerp(-1, 1, u) * (gx + fw), gy0 - fw + v * fw), 0.016, PZ, 0.012)
+        bc = front(0.0, lerp(gy0, gy1, 0.8))
+        if bc is not None:
+            details.cylinder('chrome', 0.055, 0.055, 0.012, 32, xform(bc.x, bc.y, bc.z + 0.016, sy=0.72), axis='Z')
+            details.torus('trim', 0.045, 0.004, 32, 6, xform(bc.x, bc.y, bc.z + 0.023, sy=0.72))
+    else:
+        def grille_pt(x, y):
+            return front(x * (1 - 0.08 * (y - gy0) / (gy1 - gy0)), y)
+
+        # Recessed grille: a black cavity, gloss slats standing off it, and a proud surround.
+        add_patch(details, 'under', 16, 4, lambda u, v: grille_pt(lerp(-gx, gx, u), lerp(gy0, gy1, v)), 0.003, PZ, 0.004)
+        ns = max(2, round((gy1 - gy0) / 0.045))
+        for b in range(ns):
+            v0, v1 = (b + 0.22) / ns, (b + 0.66) / ns
+            add_patch(details, 'grille', 16, 1, lambda u, v, v0=v0, v1=v1: grille_pt(lerp(-gx, gx, u) * 0.97, lerp(gy0, gy1, lerp(v0, v1, v))), 0.012, PZ, 0.008)
+        surround = 'chrome' if sid in ('sedan', 'pickup') else 'grille'
+        bw = 0.024 if sid == 'pickup' else 0.016
+        add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy1 + v * bw), 0.015, PZ, 0.012)
+        add_patch(details, surround, 16, 1, lambda u, v: grille_pt(lerp(-gx - bw, gx + bw, u), gy0 - bw + v * bw), 0.015, PZ, 0.012)
+        for sx in (1, -1):
+            add_patch(details, surround, 2, 6, lambda u, v, sx=sx: grille_pt(sx * (gx + u * bw), lerp(gy0, gy1, v)), 0.015, PZ, 0.012)
+        if sid == 'pickup':
+            yb = lerp(gy0, gy1, 0.55)
+            add_patch(details, 'chrome', 16, 1, lambda u, v: grille_pt(lerp(-gx, gx, u), yb - 0.018 + v * 0.036), 0.017, PZ, 0.014)
     i0, i1, iw = d['nose']['intake']
     iy0, iy1 = fy(i0), fy(i1)
     add_patch(details, 'under', 16, 2, lambda u, v: front(lerp(-iw, iw, u) * (W / 2), lerp(iy0, iy1, v)), 0.003, PZ, 0.004)
     for vv in (0.3, 0.65):
         add_patch(details, 'grille', 16, 1, lambda u, v, vv=vv: front(lerp(-iw, iw, u) * (W / 2) * 0.97, lerp(iy0, iy1, vv + v * 0.12)), 0.01, PZ, 0.006)
     add_patch(details, 'trim', 16, 1, lambda u, v: front(lerp(-iw, iw, u) * (W / 2 + 0.03), iy0 - 0.025 + v * 0.025), 0.008, PZ, 0.006)
-    plate(front, fy(d['nose']['plate']), PZ)
+    plate(front, fy(d['nose']['plate']), PZ, 0.03 if sp else 0.012)
 
     # Tail.
     tz = r + 0.1
@@ -1238,7 +1282,43 @@ def build_car(spec):
         bx = W / 2 - (0.55 if sid == 'coupe' else 0.43)
         add_patch(details, 'lamp_tail_housing', 18, 1, lambda u, v: back(lerp(-bx, bx, u), ty + th / 2 - 0.04 + v * 0.04), 0.004, NZ, 0.004)
         add_patch(tail_p, 'lamp_tail', 18, 1, lambda u, v: back(lerp(-bx, bx, u), ty + th / 2 - 0.026 + v * 0.012), 0.007, NZ, 0.004)
-    plate(back, lerp(ty0, ty - th / 2, d['tail']['plate']), NZ)
+    rear_plate_y = lerp(ty0, ty - th / 2, d['tail']['plate'])
+    plate(back, rear_plate_y, NZ)
+    cam_y = None
+    if d['tail'].get('garnish'):
+        # Chrome garnish over the plate; the backup camera looks out of its centre.
+        gy = rear_plate_y + 0.075
+        add_patch(details, 'chrome', 20, 1, lambda u, v: back(lerp(-0.4, 0.4, u), gy + v * 0.036), 0.006, NZ, 0.006)
+        cam_y = gy + 0.018
+        lens = back(0.0, cam_y)
+        if lens is not None:
+            details.cylinder('trim', 0.019, 0.019, 0.012, 24, xform(lens.x, lens.y, lens.z - 0.008), axis='Z')
+            details.cylinder('under', 0.011, 0.011, 0.004, 24, xform(lens.x, lens.y, lens.z - 0.0145), axis='Z')
+            details.torus('chrome', 0.0125, 0.0018, 24, 6, xform(lens.x, lens.y, lens.z - 0.0145))
+    if d.get('sensors') and s.get('pdc'):
+        # Flush ultrasonic sensors, exactly where the game's park-distance model puts them.
+        for sn in s['pdc']:
+            end = 1 if sn['front'] else -1
+            ys = 0.5 if sn['front'] else 0.53
+            pts = end_slice(ys, end)[0]
+            q = (abs(sn['x']), sn['z'])
+            best, bi = None, 0
+            for i, (px, pz) in enumerate(pts):
+                dd = (px - q[0]) ** 2 + (pz - q[1]) ** 2
+                if best is None or dd < best:
+                    best, bi = dd, i
+            a_ = pts[max(0, bi - 1)]
+            b_ = pts[min(len(pts) - 1, bi + 1)]
+            px, pz = pts[bi]
+            sx_ = math.copysign(1, sn['x']) if abs(sn['x']) > 1e-6 else 1
+            tx, tz = (b_[0] - a_[0]) * sx_, b_[1] - a_[1]
+            n = Vector((tz, 0, -tx)).normalized()
+            pos = Vector((sx_ * px, ys, pz))
+            if n.dot(Vector((pos.x, 0, end))) < 0:
+                n = -n
+            m = Matrix.Translation(pos) @ n.to_track_quat('Z', 'Y').to_matrix().to_4x4()
+            details.cylinder('paint', 0.0115, 0.0115, 0.008, 20, m @ xform(z=0.001), axis='Z')
+            details.torus('trim', 0.0118, 0.0012, 20, 4, m @ xform(z=0.005))
     add_patch(details, 'trim', 16, 2, lambda u, v: back(lerp(-1, 1, u) * (W / 2 - 0.3), ty0 + 0.015 + v * 0.07), 0.004, NZ, 0.005)
 
     # Door shut lines and handles.
@@ -1260,7 +1340,7 @@ def build_car(spec):
         for hz in handles:
             hy = belt_at(hz) - 0.11
             add_patch(details, 'trim', 4, 1, lambda u, v, hz=hz, hy=hy, sx=sx: side(sx)(hz - 0.08 + u * 0.16, hy - 0.018 + v * 0.036), 0.002, out, 0.002)
-            add_patch(details, 'chrome' if d['doors'] == 2 or sid == 'sedan' else 'paint', 4, 2,
+            add_patch(details, 'chrome' if d['doors'] == 2 or sid in ('sedan', 'es200') else 'paint', 4, 2,
                       lambda u, v, hz=hz, hy=hy, sx=sx: side(sx)(hz - 0.072 + u * 0.144, hy - 0.012 + v * 0.024), 0.012, out, 0.01)
 
     if d['cladding']:
@@ -1387,8 +1467,12 @@ def build_car(spec):
     empty('cam_mirror_L', body, loc=(mx + 0.012, my, mz - 0.125), yaw=math.pi - 0.18, pitch=0.04)
     empty('cam_mirror_R', body, loc=(-mx - 0.012, my, mz - 0.125), yaw=math.pi + 0.18, pitch=0.04)
     empty('cam_mirror_rear', body, loc=(0, rmY, rmZ - 0.04), yaw=math.pi, pitch=0.03)
-    by = lerp(shape.bottom(r + 0.1), d['tail']['y'] - d['tail']['h'] / 2, d['tail']['plate']) + 0.1
-    empty('cam_backup', body, loc=(0, by, (shape.end_z(0, by, -1) or r) - 0.03), yaw=math.pi, pitch=0.55)
+    if cam_y is not None:
+        # At the lens in the garnish, looking back and down like the real camera.
+        empty('cam_backup', body, loc=(0, cam_y, (shape.end_z(0, cam_y, -1) or r) - 0.02), yaw=math.pi, pitch=0.6)
+    else:
+        by = lerp(shape.bottom(r + 0.1), d['tail']['y'] - d['tail']['h'] / 2, d['tail']['plate']) + 0.1
+        empty('cam_backup', body, loc=(0, by, (shape.end_z(0, by, -1) or r) - 0.03), yaw=math.pi, pitch=0.55)
 
     # ------------------------------------------------------------------ wheels
     wheel_mesh = build_wheel_mesh(s, d, mats)

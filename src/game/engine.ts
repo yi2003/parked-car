@@ -9,6 +9,7 @@ import { beepPeriod, PDC_RANGE } from '../physics/sensors';
 import { buildScenario, getScenario, type BuiltScenario, type ScenarioDef } from '../levels/scenarios';
 import { bodyCenterOffset, steeringRatio, VEHICLES, type VehicleId } from '../levels/vehicles';
 import { SceneManager } from '../render/sceneManager';
+import { HeadTracker, type HeadStatus } from './headTracker';
 import { CAMERA_MODES, VIEW_LABELS, VIEW_WIDTHS, type CameraMode, type InsetRect, type ViewWidth } from '../render/cameraRig';
 import { Sfx } from '../audio/sfx';
 import { Simulation, type RepairItem } from './simulation';
@@ -69,6 +70,8 @@ export interface HudState {
   time: number;
   shifts: number;
   camera: CameraMode;
+  /** Webcam head tracking for the driver's view. */
+  head: HeadStatus;
   /** Driver-view field of view. */
   viewWidth: ViewWidth;
   overlays: boolean;
@@ -142,6 +145,7 @@ export class Engine {
   readonly store: Store<HudState>;
   readonly scene: SceneManager;
   readonly sfx = new Sfx();
+  readonly head = new HeadTracker();
   readonly input: InputManager;
   private sim!: Simulation;
   private built!: BuiltScenario;
@@ -176,13 +180,14 @@ export class Engine {
     this.store = new Store<HudState>({
       mode: 'learn', scenarioId: 'suburban-parallel', vehicleId: 'sedan', vehicleSource: 'procedural',
       speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, holding: false, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
-      camera: 'top', viewWidth: loadViewWidth(), overlays: true, muted: false, backup: false, toast: null, guide: null,
+      camera: 'top', head: 'off', viewWidth: loadViewWidth(), overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
       traffic: null, trafficOn: loadTrafficOn(), result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
       replay: null, lastReplay: null, rec: null,
       video: { aspect: 'landscape', overlay: true, unsupported: typeof window === 'undefined' ? null : videoUnsupportedReason() },
     });
     this.scene.cameras.setViewWidth(this.store.get().viewWidth);
+    this.head.onChange = () => this.store.set({ head: this.head.status });
   }
 
   start() {
@@ -304,6 +309,9 @@ export class Engine {
       case 'traffic':
         this.setTraffic(!st.trafficOn);
         break;
+      case 'head':
+        this.toggleHeadTracking();
+        break;
       case 'view':
         this.setViewWidth(VIEW_WIDTHS[(VIEW_WIDTHS.indexOf(st.viewWidth) + 1) % VIEW_WIDTHS.length]);
         break;
@@ -332,6 +340,22 @@ export class Engine {
   setCamera(c: CameraMode) {
     this.scene.setCamera(c);
     this.store.set({ camera: c });
+  }
+
+  /** Webcam head tracking on / off. Switching it on also switches to the driver's view. */
+  toggleHeadTracking() {
+    if (this.head.status !== 'off' && this.head.status !== 'denied' && this.head.status !== 'error') {
+      this.head.stop();
+      this.toast('Head tracking off', 'info', 1.2);
+      return;
+    }
+    if (this.store.get().camera !== 'cockpit') this.setCamera('cockpit');
+    this.toast('Head tracking: look straight at the screen…', 'info', 2);
+    void this.head.start().then(() => {
+      const st = this.head.status;
+      if (st === 'denied') this.toast('Camera access was blocked — allow it in the browser to use head tracking', 'warn', 4);
+      else if (st === 'error') this.toast('Head tracking could not start on this device', 'warn', 3);
+    });
   }
 
   /** Driver-view width (Normal / Wide / Ultra-wide), remembered on this device. */
@@ -843,6 +867,10 @@ export class Engine {
     const backup = this.backupManual ?? sim.state.gear === 'R';
     const focus = st.mode === 'learn' ? { x: this.built.layout.target.cx, z: this.built.layout.target.cz } : undefined;
     const brake = player ? player.brakeLight : this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P');
+    const cams = this.scene.cameras;
+    cams.head.active = this.head.active;
+    cams.head.yaw = this.head.viewYaw;
+    cams.head.pitch = this.head.viewPitch;
     this.scene.update(sim, dt, { brake, backup, focus, bill: player ? player.bill : sim.bill });
     this.scene.render(now / 1000);
     // Copy the frame into the video while the WebGL drawing buffer is still valid.

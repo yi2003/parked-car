@@ -26,6 +26,9 @@ export function cockpitFov(aspect: number, width: ViewWidth): number {
   return Math.max(60, Math.min(VIEW_VMAX[width], v));
 }
 
+/** Turned this far (rad) toward a side window, the mirror inset on that side gets out of the way. */
+const SIDE_LOOK = 0.45;
+
 /** Automatic look into the turn at full lock (rad), like a driver turning their head. */
 export const AUTO_LOOK_MAX = 0.26;
 
@@ -107,6 +110,10 @@ export class CameraRig {
   /** Driver-view width setting, and the automatic look into turns (smoothed, rad, + = left). */
   viewWidth: ViewWidth = 'wide';
   autoLook = true;
+  /** Webcam head tracking (rad, + = right / up); while active it replaces the automatic look. */
+  head = { active: false, yaw: 0, pitch: 0 };
+  /** How far the driver's view is turned to the right (rad, − = left), from all sources. */
+  private lookRight = 0;
   private autoYaw = 0;
   private aspect = 16 / 9;
   private chasePos = new THREE.Vector3();
@@ -322,7 +329,7 @@ export class CameraRig {
     } else if (this.mode === 'cockpit') {
       this.glanceSmooth += (this.glance - this.glanceSmooth) * (1 - Math.exp(-dt * 8));
       // Look into the turn when driving forward (a slow, head-like follow of the front wheels).
-      const want = this.autoLook && dir > 0 ? THREE.MathUtils.clamp(steer * 0.5, -AUTO_LOOK_MAX, AUTO_LOOK_MAX) : 0;
+      const want = this.autoLook && !this.head.active && dir > 0 ? THREE.MathUtils.clamp(steer * 0.5, -AUTO_LOOK_MAX, AUTO_LOOK_MAX) : 0;
       this.autoYaw += (want - this.autoYaw) * (1 - Math.exp(-dt * 1.5));
       const a = rig.anchors.cam_driver;
       a.updateWorldMatrix(true, false);
@@ -330,11 +337,12 @@ export class CameraRig {
       const q = new THREE.Quaternion();
       a.getWorldQuaternion(q);
       // Anchors look along +Z; three.js cameras look along -Z.
-      const yaw = Math.PI - this.glanceSmooth * 1.15 - this.look.yaw + this.autoYaw;
-      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15 + this.look.pitch, yaw, 0, 'YXZ')));
+      this.lookRight = this.glanceSmooth * 1.15 + this.look.yaw - this.autoYaw + this.head.yaw;
+      const yaw = Math.PI - this.lookRight;
+      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15 + this.look.pitch + this.head.pitch, yaw, 0, 'YXZ')));
       this.cockpit.quaternion.copy(q);
       // Lean the head when glancing so the B-pillar does not fill the view.
-      this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12 + this.autoYaw * 0.1));
+      this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12 + this.autoYaw * 0.1 - this.head.yaw * 0.08));
     } else {
       const t = new THREE.Vector3();
       rig.pivot.getWorldPosition(t);
@@ -357,6 +365,11 @@ export class CameraRig {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.insets = insetLayout(w, h, this.mode, this.backupEnabled, this.compact ?? undefined);
+    // Desktop: looking out of a side window, that side's mirror picture would cover it.
+    if (this.mode === 'cockpit' && !(this.compact ?? w < 720)) {
+      const hide = this.lookRight > SIDE_LOOK ? 'mirrorR' : this.lookRight < -SIDE_LOOK ? 'mirrorL' : null;
+      if (hide) this.insets = this.insets.filter((r) => r.id !== hide);
+    }
     const want = new Set(this.insets.map((r) => r.id));
     const mirrorsDue = time - this.lastMirror >= 1 / MIRROR_HZ - 1e-4;
     const backupDue = time - this.lastBackup >= 1 / MIRROR_HZ - 1e-4;

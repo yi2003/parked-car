@@ -165,6 +165,13 @@ export function MobileMenu({ engine, hud, onClose, onHelp }: { engine: Engine; h
           <button className="btn" onClick={() => engine.onAction({ type: 'view' })} title="Driver view width">
             Driver view: {VIEW_LABELS[hud.viewWidth]}
           </button>
+          <button
+            className={`btn ${hud.head === 'off' || hud.head === 'denied' || hud.head === 'error' ? '' : 'on'}`}
+            onClick={run(() => engine.onAction({ type: 'head' }))}
+            title="Use the front camera: turn your head to look around in the driver's view"
+          >
+            Head tracking (front cam)
+          </button>
           {hud.lastReplay && (
             <button className="btn" onClick={run(() => engine.watchReplay())}>
               Replay ({hud.lastReplay.duration.toFixed(0)} s)

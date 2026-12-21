@@ -2,7 +2,7 @@
 // Reference point for every vehicle is the rear-axle center at ground level
 // (matching the Blender .glb origin contract in docs/BLENDER_ASSET_GUIDE.md).
 
-export type VehicleId = 'hatchback' | 'sedan' | 'suv' | 'pickup';
+export type VehicleId = 'hatchback' | 'sedan' | 'es200' | 'suv' | 'pickup';
 
 export interface VehicleSpec {
   id: VehicleId;
@@ -25,6 +25,11 @@ export interface VehicleSpec {
   mirrorZ: number; // side mirror position along the car (from rear axle)
   bPillarZ: number;
   bodyColor: number;
+  /**
+   * Park-distance detection range per sensor group (m). Omitted = PDC_RANGE everywhere.
+   * Real systems see less at the corners than in the middle of the bumper.
+   */
+  pdcRange?: { frontCentre: number; frontCorner: number; rearCentre: number; rearCorner: number };
 }
 
 const deg = Math.PI / 180;
@@ -45,6 +50,18 @@ export const VEHICLES: Record<VehicleId, VehicleSpec> = {
     wheelRadius: 0.33, tireWidth: 0.215, maxSteerDeg: 35, steeringTurnsLockToLock: 2.9,
     chamfer: 0.18, eyeHeight: 1.15, driverSeat: { x: 0.38, z: 1.0 },
     mirrorZ: 2.08, bPillarZ: 1.12, bodyColor: 0xb8bcc2,
+  },
+  es200: {
+    // Lexus ES 200 (XZ10, 2018–): 4975 × 1865 × 1445 mm, wheelbase 2870 mm, 215/55 R17,
+    // minimum turning radius 5.8 m (outer front wheel centre) → 34° virtual lock.
+    id: 'es200', name: 'Lexus ES 200', classLabel: 'Executive sedan',
+    length: 4.975, width: 1.865, height: 1.445, wheelbase: 2.87,
+    frontOverhang: 1.08, rearOverhang: 1.025, track: 1.6,
+    wheelRadius: 0.334, tireWidth: 0.215, maxSteerDeg: 34, steeringTurnsLockToLock: 2.7,
+    chamfer: 0.18, eyeHeight: 1.12, driverSeat: { x: 0.38, z: 1.02 },
+    mirrorZ: 2.12, bPillarZ: 1.14, bodyColor: 0x1f3460,
+    // Lexus parking assist-sensor: front centre ≈ 100 cm, corners ≈ 60 cm, rear centre ≈ 150 cm.
+    pdcRange: { frontCentre: 1.0, frontCorner: 0.6, rearCentre: 1.5, rearCorner: 0.6 },
   },
   suv: {
     id: 'suv', name: 'Midsize SUV', classLabel: 'Model Y / RAV4-class',

@@ -1,7 +1,7 @@
 # Blender → `.glb` Vehicle Asset Guide
 
 The app ships one Draco `.glb` per vehicle in `public/models/vehicles/`
-(`hatchback`, `sedan`, `suv`, `pickup`, plus `coupe`, used for the "luxury"
+(`hatchback`, `sedan`, `es200`, `suv`, `pickup`, plus `coupe`, used for the "luxury"
 parked cars), each with a `<id>.lod.glb` background copy for parked and
 passing cars. They are modelled in Blender by a script, so they can be rebuilt
 exactly:
@@ -76,6 +76,7 @@ yours is active.
 |---|---|---|---|---|---|
 | hatchback | 4.28 × 1.79 | 2.62 | 1.54 | 0.86 / 0.80 | 0.315 |
 | sedan | 4.88 × 1.84 | 2.82 | 1.58 | 0.98 / 1.08 | 0.33 |
+| es200 (Lexus ES 200) | 4.975 × 1.865 | 2.87 | 1.60 | 1.08 / 1.025 | 0.334 |
 | suv | 4.75 × 1.92 | 2.89 | 1.64 | 0.92 / 0.94 | 0.36 |
 | pickup | 5.89 × 2.03 | 3.69 | 1.72 | 0.99 / 1.21 | 0.40 |
 | coupe (parked cars only) | see `MODEL_SPECS` in `src/levels/vehicles.ts` | | | | |
