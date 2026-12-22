@@ -19,7 +19,7 @@ export function SteeringGlyph({ deg, size = 54 }: { deg: number; size?: number }
   );
 }
 
-export function Cluster({ hud, onShift }: { hud: HudState; onShift: (g: Gear) => void }) {
+export function Cluster({ hud, onShift, onSteering }: { hud: HudState; onShift: (g: Gear) => void; onSteering: () => void }) {
   return (
     <div className="cluster glass">
       <div className="speed">
@@ -33,15 +33,15 @@ export function Cluster({ hud, onShift }: { hud: HudState; onShift: (g: Gear) =>
           </button>
         ))}
       </div>
-      <div className="steer">
+      <button className="steer" onClick={onSteering} title="Steering: Easy (quicker wheel) / Real (L)">
         <SteeringGlyph deg={hud.steerDeg} size={46} />
         <div className="steer-text">
           <div>
             <b>{hud.steerDeg >= 0 ? 'L' : 'R'} {Math.abs(hud.steerDeg).toFixed(0)}°</b> wheel
           </div>
-          <div className="muted">road {Math.abs(hud.roadDeg).toFixed(1)}°</div>
+          <div className="muted">road {Math.abs(hud.roadDeg).toFixed(1)}° · {hud.steering === 'easy' ? 'Easy' : 'Real'}</div>
         </div>
-      </div>
+      </button>
     </div>
   );
 }

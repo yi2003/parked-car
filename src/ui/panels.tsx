@@ -157,7 +157,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
         <h2>Controls</h2>
         {touch ? (
           <ul>
-            <li><b>Steering wheel</b> (bottom-left): put your thumb on it and turn it round, like a real wheel (about 1.5 turns each way; re-grip to keep going). The wheel shows exactly where it is: the top stripe (green = straight), the outer arc fills toward full lock, and the middle reads the angle (e.g. L 270°). Let go and it stays put; double-tap it to straighten.</li>
+            <li><b>Steering wheel</b> (bottom-left): put your thumb on it and turn it round, like a real wheel. With Easy steering (the default) about ¾ of a turn reaches full lock; with Real (switch it in the menu) it takes about 1.5 turns, so re-grip to keep going. The top stripe turns green when straight, the outer arc fills toward full lock, and the middle reads the angle (e.g. L 270°). Let go and it stays put; double-tap it to straighten.</li>
             <li><b>Right stick</b>: push up to drive forward, pull down to reverse — the further you push, the faster (a slight push crawls). Let go (or rest in the centre band) and the car stops smoothly and holds. Asking for the other direction while rolling stops first, then switches D / R by itself.</li>
             <li><b>P</b> (next to the right stick): park. Shift to P inside the green space to finish.</li>
             <li>Top bar: menu (levels, cars, Auto-Demo, traffic on/off, driver view width, head tracking with the front camera), camera, guide lines, restart. Drag the 3D view to look around; in the driver view the camera also looks into the turn as you steer.</li>
@@ -167,6 +167,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
           <table className="keys">
             <tbody>
               <tr><td>A / D · ← / →</td><td>Steer (hold to turn the wheel)</td></tr>
+              <tr><td>L</td><td>Steering Easy (quicker wheel) / Real (real-life wheel speed)</td></tr>
               <tr><td>W · ↑</td><td>Hold to drive forward (tap to nudge; stops first if reversing)</td></tr>
               <tr><td>S · ↓</td><td>Hold to reverse (tap to nudge; stops first if rolling forward)</td></tr>
               <tr><td>Space</td><td>Handbrake (instant stop)</td></tr>

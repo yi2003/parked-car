@@ -93,8 +93,8 @@ select option { background: #18222e; }
 .gear.on { color: #fff; background: #2f6fd6; border-color: transparent; }
 .gear.on.gear-R { background: #d64a2f; }
 .gear.on.gear-P { background: #5b6470; }
-.steer { display: flex; align-items: center; gap: 8px; color: #dfe7ef; }
-.steer-text { font-size: 13px; min-width: 96px; }
+.steer { display: flex; align-items: center; gap: 8px; color: #dfe7ef; padding: 0; border: 0; background: none; text-align: left; }
+.steer-text { font-size: 13px; min-width: 112px; white-space: nowrap; }
 .pdc { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
 .pdc.compact { padding: 4px; }
 .pdc-text { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 64px; }

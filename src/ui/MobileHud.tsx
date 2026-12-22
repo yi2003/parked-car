@@ -186,6 +186,9 @@ export function MobileMenu({ engine, hud, onClose, onHelp }: { engine: Engine; h
           <button className={`btn ${hud.seeThrough ? 'on' : ''}`} onClick={() => engine.onAction({ type: 'seeThrough' })} aria-pressed={hud.seeThrough}>
             See-through car {hud.seeThrough ? 'on' : 'off'}
           </button>
+          <button className="btn" onClick={() => engine.onAction({ type: 'steering' })} title="Easy: the wheel turns twice as far as your thumb. Real: 1:1">
+            Steering: {hud.steering === 'easy' ? 'Easy' : 'Real'}
+          </button>
           <button
             className={`btn ${hud.head === 'off' || hud.head === 'denied' || hud.head === 'error' ? '' : 'on'}`}
             onClick={run(() => engine.onAction({ type: 'head' }))}

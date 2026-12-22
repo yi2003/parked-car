@@ -63,8 +63,9 @@ export interface VehicleState extends Pose {
 }
 
 export type SteerCommand =
-  | { mode: 'rate'; value: number } // -1..1, keyboard style (hold to turn)
-  | { mode: 'target'; value: number; active: boolean }; // absolute hand-wheel angle (touch wheel)
+  // `quick` scales the hand-wheel rate limit (Easy steering); omitted = 1, realistic hands.
+  | { mode: 'rate'; value: number; quick?: number } // -1..1, keyboard style (hold to turn)
+  | { mode: 'target'; value: number; active: boolean; quick?: number }; // absolute hand-wheel angle (touch wheel)
 
 export interface DriverInput {
   throttle: number; // 0..1
@@ -151,7 +152,7 @@ export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 export function updateSteering(state: VehicleState, spec: VehicleSpec, cmd: SteerCommand, dt: number): number {
   const lim = maxWheelAngle(spec);
   const speed = Math.abs(state.v);
-  const rate = speed < 0.15 ? STEER_RATE_STATIONARY : STEER_RATE_ROLLING;
+  const rate = (speed < 0.15 ? STEER_RATE_STATIONARY : STEER_RATE_ROLLING) * (cmd.quick ?? 1);
   const before = state.steerWheel;
   let held: boolean;
   if (cmd.mode === 'rate') {

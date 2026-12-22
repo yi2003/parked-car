@@ -131,18 +131,23 @@ zero, then flips D/R by itself (from P or N it shifts at once), with the reverse
 camera following. `A/D` `←/→` turn the wheel gently at first (a tap is a ~15° correction) and speed up while held ·
 `Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
-`C` camera · `Z/X` glance · `V` driver-view width · `F` head tracking (webcam) · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
+`L` Easy / Real steering · `C` camera · `Z/X` glance · `V` driver-view width · `F` head tracking (webcam) · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
 Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), A parks (P), B closes the result card, Y cycles the camera, Start resets.
+
+**Steering: Easy / Real** (`L`, the steering readout at the bottom, or the phone menu; Easy by default) only
+changes how quickly you can turn the wheel. The car's steering ratio, lock and turning circle, and the demos,
+are the same in both. Easy follows what driving games do: quicker hands, a wheel that unwinds faster than it
+winds on, and a touch wheel geared 2:1. Values are in `STEERING` (`src/game/input.ts`).
 
 The game pauses while Help or the phone menu is open. Shifting to P outside the space never ends the
 attempt, and after closing the result card you can drive on and park again.
 
 ## Mobile
 Phones and tablets (coarse pointer, or any window under 900 px wide) get a steering wheel and a drive stick:
-- **Steering wheel** (bottom-left): put a thumb anywhere on it and turn it round; it turns 1:1 with the
-  finger up to the car's full lock (about 1.5 turns each way — re-grip to keep going). Grabbing never
-  jerks it. The drawn wheel always shows the real hand-wheel angle: the stripe at the top (green when
-  straight), the outer arc fills toward full lock (orange at the stop), and the middle reads e.g. `L 270°`.
+- **Steering wheel** (bottom-left): put a thumb anywhere on it and turn it round, up to the car's full lock:
+  about ¾ of a turn each way with Easy steering, 1.5 turns (1:1, re-grip to keep going) with Real.
+  Grabbing never jerks it. The stripe at the top is green when straight, the outer arc fills toward
+  full lock (orange at the stop), and the middle reads the real hand-wheel angle, e.g. `L 270°`.
   Let go and it stays where it is, like a real wheel (it self-centres slowly when rolling forward);
   double-tap it to straighten automatically.
 - **Right thumbstick** (bottom-right), one vertical axis:

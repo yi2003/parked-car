@@ -149,7 +149,7 @@ function Hud({ engine }: { engine: Engine }) {
         <>
           {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={false} /> : <ChallengePanel hud={hud} compact={false} />}
           <div className="bottom-hud">
-            <Cluster hud={hud} onShift={(g) => engine.shift(g)} />
+            <Cluster hud={hud} onShift={(g) => engine.shift(g)} onSteering={() => engine.onAction({ type: 'steering' })} />
             <PdcDisplay pdc={hud.pdc} />
           </div>
         </>

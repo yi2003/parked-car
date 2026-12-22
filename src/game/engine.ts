@@ -14,7 +14,7 @@ import { CAMERA_MODES, VIEW_LABELS, VIEW_WIDTHS, type CameraMode, type InsetRect
 import { Sfx } from '../audio/sfx';
 import { Simulation, type RepairItem } from './simulation';
 import { StepSmoother } from './smoothing';
-import { InputManager, type Action } from './input';
+import { InputManager, type Action, type SteeringMode } from './input';
 import { gradePark, measurePark, type GradeResult } from './grading';
 import { Store } from './store';
 import { sampleDemo, type DemoPlan } from '../learn/demoSolver';
@@ -77,6 +77,7 @@ export interface HudState {
   viewWidth: ViewWidth;
   /** Doors, pillars and dash fade in the driver view (persisted). */
   seeThrough: boolean;
+  steering: SteeringMode;
   overlays: boolean;
   muted: boolean;
   backup: boolean;
@@ -109,6 +110,7 @@ const BEST_KEY = 'parking-sim:best:v1';
 const TRAFFIC_KEY = 'parking-sim:traffic';
 const VIEW_KEY = 'parking-sim:view-width';
 const GLASS_KEY = 'parking-sim:see-through';
+const STEERING_KEY = 'parking-sim:steering';
 
 function loadViewWidth(): ViewWidth {
   try {
@@ -124,6 +126,14 @@ function loadSeeThrough() {
     return localStorage.getItem(GLASS_KEY) !== '0';
   } catch {
     return true;
+  }
+}
+
+function loadSteering(): SteeringMode {
+  try {
+    return localStorage.getItem(STEERING_KEY) === 'real' ? 'real' : 'easy';
+  } catch {
+    return 'easy';
   }
 }
 
@@ -195,7 +205,7 @@ export class Engine {
     this.store = new Store<HudState>({
       mode: 'learn', scenarioId: 'suburban-parallel', vehicleId: 'sedan', vehicleSource: 'procedural',
       speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, holding: false, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
-      camera: 'top', head: 'off', viewWidth: loadViewWidth(), seeThrough: loadSeeThrough(), overlays: true, muted: false, backup: false, toast: null, guide: null,
+      camera: 'top', head: 'off', viewWidth: loadViewWidth(), seeThrough: loadSeeThrough(), steering: loadSteering(), overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
       traffic: null, trafficOn: loadTrafficOn(), result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
       replay: null, lastReplay: null, rec: null,
@@ -203,6 +213,7 @@ export class Engine {
     });
     this.scene.cameras.setViewWidth(this.store.get().viewWidth);
     this.scene.cameras.seeThrough = this.store.get().seeThrough;
+    this.input.steering = this.store.get().steering;
     this.head.onChange = () => this.store.set({ head: this.head.status });
   }
 
@@ -342,6 +353,9 @@ export class Engine {
       case 'seeThrough':
         this.setSeeThrough(!st.seeThrough);
         break;
+      case 'steering':
+        this.setSteering(st.steering === 'easy' ? 'real' : 'easy');
+        break;
       case 'demo':
         if (st.mode === 'learn') this.toggleDemo();
         break;
@@ -413,6 +427,18 @@ export class Engine {
     this.scene.cameras.seeThrough = on;
     this.store.set({ seeThrough: on });
     this.toast(on ? 'See-through car on' : 'See-through car off', 'info', 1.2);
+  }
+
+  /** Easy (quicker hands) or Real steering, remembered on this device. */
+  setSteering(mode: SteeringMode) {
+    try {
+      localStorage.setItem(STEERING_KEY, mode);
+    } catch {
+      /* ignore */
+    }
+    this.input.steering = mode;
+    this.store.set({ steering: mode });
+    this.toast(mode === 'easy' ? 'Easy steering: quicker wheel' : 'Real steering: real-life wheel speed', 'info', 1.6);
   }
 
   setOverlays(on: boolean) {
