@@ -7,8 +7,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LAYER_INTERIOR, type VehicleRig } from '../assets/vehicleLoader';
 import type { VehicleSpec } from '../levels/vehicles';
-import { LAYER_BACKUP, LAYER_CEILING, LAYER_OVERLAY } from './environment';
-import { SeeThrough } from './seeThrough';
+import { LAYER_BACKUP, LAYER_CEILING, LAYER_OVERLAY, type MirrorSpot } from './environment';
+import { mirrorHousing } from '../assets/carBatches';
+import { MIRROR_AIM, pickMirror, SeeThrough, type MirrorAim } from './seeThrough';
 
 export type CameraMode = 'top' | 'chase' | 'cockpit' | 'orbit';
 export const CAMERA_MODES: CameraMode[] = ['top', 'chase', 'cockpit', 'orbit'];
@@ -157,6 +158,10 @@ export class CameraRig {
   head = { active: false, yaw: 0, pitch: 0 };
   /** How far the driver's view is turned to the right (rad, − = left), from all sources. */
   private lookRight = 0;
+  /** Mirrors of the parked cars; the one beside you, and the small turn (rad) that keeps it in view. */
+  parkedMirrors: MirrorSpot[] = [];
+  private aim: MirrorAim | null = null;
+  private aimYaw = 0;
   private autoYaw = 0;
   private aspect = 16 / 9;
   private safe = { left: 0, right: 0 };
@@ -381,10 +386,14 @@ export class CameraRig {
       const a = rig.anchors.cam_driver;
       a.updateWorldMatrix(true, false);
       a.getWorldPosition(this.cockpit.position);
+      const toCar = rig.root.matrixWorld.clone().invert();
+      const own = mirrorHousing(rig.anchors.cam_mirror_R.getWorldPosition(new THREE.Vector3()).applyMatrix4(toCar));
+      this.aim = this.seeThrough ? pickMirror(own, this.parkedMirrors.map((m) => ({ pos: m.pos.clone().applyMatrix4(toCar), heading: m.heading - heading }))) : null;
+      this.aimYaw += (this.aimLook(this.cockpit.position.clone().applyMatrix4(toCar), dir) - this.aimYaw) * (1 - Math.exp(-dt * 2.5));
       const q = new THREE.Quaternion();
       a.getWorldQuaternion(q);
       // Anchors look along +Z; three.js cameras look along -Z.
-      this.lookRight = this.glanceSmooth * 1.15 + this.look.yaw - this.autoYaw + this.head.yaw;
+      this.lookRight = this.glanceSmooth * 1.15 + this.look.yaw - this.autoYaw + this.head.yaw + this.aimYaw;
       const yaw = Math.PI - this.lookRight;
       const { clientWidth: w, clientHeight: h } = this.canvas;
       const pitch = isShortLandscape(w, h, this.compact ?? w < 720) ? COCKPIT_PITCH_SHORT : COCKPIT_PITCH;
@@ -399,6 +408,16 @@ export class CameraRig {
       this.orbit.target.copy(t);
       this.orbit.update();
     }
+  }
+
+  /** How far to look right so the parked car's mirror stays on screen while you draw level with it. */
+  private aimLook(eye: THREE.Vector3, dir: number) {
+    if (!this.aim || !this.autoLook || this.head.active || dir < 0 || Math.abs(this.aim.ahead) > MIRROR_AIM.look) return 0;
+    const { pos } = this.aim;
+    const half = Math.atan(Math.tan((this.cockpit.fov * Math.PI) / 360) * this.cockpit.aspect);
+    // Judge it as if level, so the view holds still while you creep up to it.
+    const yaw = Math.atan2(eye.x - pos.x, pos.z - this.aim.ahead - eye.z);
+    return THREE.MathUtils.clamp(yaw + MIRROR_AIM.margin - half, 0, MIRROR_AIM.maxLook);
   }
 
   private placeAnchored(cam: THREE.PerspectiveCamera, rig: VehicleRig, anchor: string) {
@@ -440,7 +459,7 @@ export class CameraRig {
     const glass = this.mode === 'cockpit' && this.seeThrough;
     if (glass) this.glass.capture(renderer, scene, this.cockpit, rig.root, spec);
     renderer.render(scene, this.active);
-    if (glass) this.glass.blend(renderer, this.cockpit, rig.root);
+    if (glass) this.glass.blend(renderer, this.cockpit, rig.root, this.aim);
     scene.fog = fog;
 
     if (!this.insets.length) return;

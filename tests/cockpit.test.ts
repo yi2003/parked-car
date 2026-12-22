@@ -248,6 +248,18 @@ describe('see-through car', () => {
     expect(seeThroughAt(-Math.PI / 2)).toBe(SEE_THROUGH.strength);
   });
 
+  it('lines your right mirror up with the nearest parallel car on the right', async () => {
+    const { pickMirror } = await import('../src/render/seeThrough');
+    const own = new THREE.Vector3(-1, 1, 2);
+    const at = (x: number, z: number, heading = 0) => ({ pos: new THREE.Vector3(x, 1, z), heading });
+    const near = at(-1.8, 2.05);
+    expect(pickMirror(own, [at(-3.8, 2.05), near, at(-1.8, 5)])).toMatchObject({ pos: near.pos, level: true });
+    expect(pickMirror(own, [at(-1.8, 2.5)])).toMatchObject({ level: false });
+    expect(pickMirror(own, [at(-1.8, 2.5)])!.ahead).toBeCloseTo(0.5);
+    expect(pickMirror(own, [at(-1.8, 2, Math.PI)])).not.toBeNull(); // facing the other way
+    expect(pickMirror(own, [at(1.8, 2), at(-1.8, 9), at(-1.8, 2, 1.2)])).toBeNull(); // left, too far, across
+  });
+
   it('keeps the desktop right mirror up in the sky, off the car parked on the right', async () => {
     const { insetLayout } = await import('../src/render/cameraRig');
     for (const [w, h] of [[1280, 720], [1440, 800], [1920, 1080]]) {

@@ -15,6 +15,8 @@ import { loadedModel } from './vehicleLoader';
 import { buildProceduralCar } from './proceduralCar';
 
 export interface CarBatch {
+  /** Middle of the left mirror housing in car space (the right one is its mirror image). */
+  mirror: THREE.Vector3 | null;
   spec: CarSpec;
   source: 'glb' | 'procedural';
   paint: THREE.BufferGeometry;
@@ -42,6 +44,11 @@ function partOf(mat: THREE.Material): Part | null {
 }
 
 const cache = new Map<string, CarBatch>();
+
+/** Middle of a side mirror housing, from the position of its camera (offsets as in carBuilder.ts). */
+export function mirrorHousing(cam: THREE.Vector3): THREE.Vector3 {
+  return new THREE.Vector3(cam.x + Math.sign(cam.x) * 0.088, cam.y, cam.z + 0.125);
+}
 
 export function carBatch(id: ModelId): CarBatch {
   const glb = loadedModel(id, true);
@@ -86,7 +93,9 @@ export function carBatch(id: ModelId): CarBatch {
     l.forEach((x) => x.dispose());
     return m;
   };
+  const anchor = root.getObjectByName('cam_mirror_L') ?? lite.getObjectByName('cam_mirror_L');
   const batch: CarBatch = {
+    mirror: anchor ? mirrorHousing(anchor.getWorldPosition(new THREE.Vector3())) : null,
     spec,
     source: glb ? 'glb' : 'procedural',
     paint: merge(lists.paint),

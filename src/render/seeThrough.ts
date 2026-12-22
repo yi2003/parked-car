@@ -8,7 +8,9 @@
 // really transparent bodywork.
 
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { outlinePolygon } from '../physics/outlines';
+import { mirrorHousing } from '../assets/carBatches';
 import type { VehicleSpec } from '../levels/vehicles';
 
 /**
@@ -30,6 +32,39 @@ export function seeThroughAt(yaw: number) {
  */
 const EDGE = { y: 0.52, width: 0.03, color: 0x5fe3ff, line: 0.9, wall: [0.15, 0.03], pole: { height: 0.25, width: 0.022 }, nose: 0.45 } as const;
 
+/**
+ * Lining up with the parked car's mirror (m, rad): how far it is looked for, how close counts
+ * as level, and how far the view may turn to keep it on screen.
+ */
+export const MIRROR_AIM = { gap: 3.2, reach: 4, level: 0.12, look: 1.5, margin: 0.1, maxLook: 0.4, off: 0xffb020, on: 0x3ddc6e } as const;
+
+/** The parked car's mirror beside you, in your car's space. */
+export interface MirrorAim {
+  own: THREE.Vector3;
+  pos: THREE.Vector3;
+  heading: number;
+  /** How far it is ahead of your own mirror (m, − = behind). */
+  ahead: number;
+  level: boolean;
+}
+
+/** The nearest mirror (all in your car's space) to the right of your own, on a car standing parallel to yours. */
+export function pickMirror(own: THREE.Vector3, mirrors: { pos: THREE.Vector3; heading: number }[]): MirrorAim | null {
+  let best: MirrorAim | null = null;
+  let near = Infinity;
+  for (const { pos, heading } of mirrors) {
+    const gap = own.x - pos.x;
+    const ahead = pos.z - own.z;
+    if (gap < 0 || gap > MIRROR_AIM.gap || Math.abs(ahead) > MIRROR_AIM.reach || Math.abs(Math.cos(heading)) < 0.9) continue;
+    const d = Math.hypot(gap, ahead);
+    if (d < near) {
+      near = d;
+      best = { own, pos, heading, ahead, level: Math.abs(ahead) < MIRROR_AIM.level };
+    }
+  }
+  return best;
+}
+
 /** Parts that would only clutter the view under the hood. */
 const NOT_FRONT = /^(interior|cockpit|wheel_|steer_|brakes_)/;
 
@@ -40,11 +75,13 @@ interface CarParts {
   cut: THREE.Plane;
   cutWorld: THREE.Plane;
   edge: THREE.Mesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  mirror: THREE.Group;
 }
 
 export class SeeThrough {
   private car: THREE.Object3D | null = null;
   private parts: CarParts | null = null;
+  private aim = this.makeAim();
   private outside: THREE.FramebufferTexture | null = null;
   private size = new THREE.Vector2();
   private scene = new THREE.Scene();
@@ -88,7 +125,7 @@ export class SeeThrough {
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
     this.quad.frustumCulled = false;
-    this.scene.add(this.quad);
+    this.scene.add(this.quad, this.aim.group);
   }
 
   /** The hood and the edge line for this car (made once per model). */
@@ -129,7 +166,7 @@ export class SeeThrough {
         return copy;
       });
     this.car = car;
-    return (this.parts = { front, cut, cutWorld, edge: this.edgeLine(spec) });
+    return (this.parts = { front, cut, cutWorld, edge: this.edgeLine(spec), mirror: this.mirrorOutline(car) });
   }
 
   /** The edge round the body. Its sides fade out where the cabin is solid; the nose and the poles, seen over the dash, never do. */
@@ -198,9 +235,98 @@ export class SeeThrough {
     const line = new THREE.Mesh(geo, material);
     line.frustumCulled = false;
     line.matrixAutoUpdate = false;
-    line.renderOrder = 1; // over the blended picture
+    line.renderOrder = 3; // over the blended picture and the cleared mirror
     this.scene.add(line);
     return line;
+  }
+
+  /**
+   * The right mirror housing sits right over the car beside you, so only its outline is kept:
+   * the housing's shape a little enlarged in the edge colour, then the outside picture over it.
+   */
+  private mirrorOutline(car: THREE.Object3D) {
+    const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    const anchor = car.getObjectByName('cam_mirror_R');
+    if (!anchor) return group;
+    const at = mirrorHousing(car.worldToLocal(anchor.getWorldPosition(new THREE.Vector3())));
+    // Sizes as in carBuilder.ts.
+    const housing = new RoundedBoxGeometry(0.15, 0.11, 0.19, 3, 0.045).rotateY(-0.12).translate(at.x, at.y, at.z);
+    const stalk = new RoundedBoxGeometry(0.1, 0.045, 0.08, 2, 0.01).translate(at.x + 0.07, at.y - 0.03, at.z + 0.02);
+    const vertexShader = `
+      uniform float grow;
+      void main() {
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position + normal * grow, 1.0);
+      }`;
+    const flags = { vertexShader, transparent: true, depthTest: false, depthWrite: false, toneMapped: false };
+    const rim = new THREE.ShaderMaterial({
+      ...flags,
+      uniforms: { grow: { value: 0.01 }, color: { value: new THREE.Color(EDGE.color).convertLinearToSRGB() } },
+      fragmentShader: 'uniform vec3 color; void main() { gl_FragColor = vec4(color, 1.0); }',
+    });
+    const clear = new THREE.ShaderMaterial({
+      ...flags,
+      uniforms: { grow: { value: 0.004 }, outside: this.quad.material.uniforms.outside },
+      fragmentShader: `
+        uniform sampler2D outside;
+        void main() {
+          gl_FragColor = vec4(texelFetch(outside, ivec2(gl_FragCoord.xy), 0).rgb, 1.0);
+        }`,
+    });
+    [rim, clear].forEach((material, i) => {
+      for (const geo of [housing, stalk]) {
+        const m = new THREE.Mesh(geo, material);
+        m.frustumCulled = false;
+        m.renderOrder = 1 + i; // both rims first, so the two shapes share one outline
+        group.add(m);
+      }
+    });
+    this.scene.add(group);
+    return group;
+  }
+
+  /** The parked car's mirror, filled in, and a bar straight out from yours: level when the bar meets it. */
+  private makeAim() {
+    const color = { value: new THREE.Color() };
+    const make = (geo: THREE.BufferGeometry, opacity: number) => {
+      const m = new THREE.Mesh(
+        geo,
+        new THREE.ShaderMaterial({
+          uniforms: { color, opacity: { value: opacity } },
+          vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+          fragmentShader: 'uniform vec3 color; uniform float opacity; void main() { gl_FragColor = vec4(color, opacity); }',
+          transparent: true,
+          depthTest: false,
+          depthWrite: false,
+          toneMapped: false,
+        }),
+      );
+      m.frustumCulled = false;
+      m.renderOrder = 4;
+      return m;
+    };
+    const mark = make(new RoundedBoxGeometry(0.17, 0.13, 0.21, 3, 0.05), 0.6);
+    const bar = make(new THREE.BoxGeometry(1, 0.016, 0.016), 0.95);
+    const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    group.add(mark, bar);
+    return { group, mark, bar, color: color.value };
+  }
+
+  private placeAim(car: THREE.Object3D, aim: MirrorAim | null) {
+    const { group, mark, bar, color } = this.aim;
+    group.visible = !!aim;
+    if (!aim) return;
+    group.matrix.copy(car.matrixWorld);
+    group.matrixWorldNeedsUpdate = true;
+    color.set(aim.level ? MIRROR_AIM.on : MIRROR_AIM.off).convertLinearToSRGB();
+    mark.position.copy(aim.pos);
+    mark.rotation.y = aim.heading;
+    const from = aim.own.clone().setX(aim.own.x - 0.085);
+    const to = aim.pos.clone().setZ(aim.own.z);
+    bar.position.lerpVectors(from, to, 0.5);
+    bar.rotation.z = Math.atan2(from.y - to.y, from.x - to.x);
+    bar.scale.x = Math.max(0.01, from.distanceTo(to));
   }
 
   private disposeParts() {
@@ -209,7 +335,11 @@ export class SeeThrough {
       m.removeFromParent();
       (m.material as THREE.Material).dispose();
     }
-    this.scene.remove(this.parts.edge);
+    this.scene.remove(this.parts.edge, this.parts.mirror);
+    for (const m of this.parts.mirror.children as THREE.Mesh[]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
     this.parts.edge.geometry.dispose();
     this.parts.edge.material.dispose();
     this.parts = this.car = null;
@@ -245,15 +375,18 @@ export class SeeThrough {
     renderer.copyFramebufferToTexture(this.outside);
   }
 
-  /** After the main render: blend the outside picture over the sides of the car, then draw its edge. */
-  blend(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, car: THREE.Object3D) {
+  /** After the main render: blend the outside picture over the sides of the car, then draw its edge and mirror outline. */
+  blend(renderer: THREE.WebGLRenderer, camera: THREE.PerspectiveCamera, car: THREE.Object3D, aim: MirrorAim | null) {
+    this.placeAim(car, aim);
     const u = this.quad.material.uniforms;
     const m = new THREE.Matrix4().copy(car.matrixWorld).invert().multiply(camera.matrixWorld);
     (u.carFromView.value as THREE.Matrix3).setFromMatrix4(m);
     if (this.parts) {
-      const { edge } = this.parts;
-      edge.matrix.copy(car.matrixWorld);
-      edge.matrixWorldNeedsUpdate = true;
+      const { edge, mirror } = this.parts;
+      for (const o of [edge, mirror]) {
+        o.matrix.copy(car.matrixWorld);
+        o.matrixWorldNeedsUpdate = true;
+      }
       (edge.material.uniforms.eye.value as THREE.Vector3).setFromMatrixPosition(m);
     }
     const t = Math.tan((camera.fov * Math.PI) / 360);
@@ -266,6 +399,10 @@ export class SeeThrough {
 
   dispose() {
     this.disposeParts();
+    for (const m of [this.aim.mark, this.aim.bar]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
     this.outside?.dispose();
     this.quad.geometry.dispose();
     this.quad.material.dispose();

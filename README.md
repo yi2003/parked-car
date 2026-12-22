@@ -80,6 +80,8 @@ still look further around.
 view the doors, pillars and the passenger half of the dashboard turn to tinted glass, so the car parked
 beside you, the curb and the gap stay in sight. The gauges, steering wheel and the road ahead stay solid.
 A light-blue line marks the edge of your own car, with a pole on each front corner, so you can line it up.
+The right door mirror is drawn as an outline only, so it doesn't cover the car beside you.
+Next to a parked car, a bar reaches out from your mirror and theirs is highlighted: amber, then green when the two are level.
 It draws the scene twice, so switch it off if a slow device stutters (`src/render/seeThrough.ts`).
 
 **Head tracking** (`F`, the **Head track** pill, or the mobile menu): the webcam / front camera

@@ -163,6 +163,7 @@ export class SceneManager {
     this.scene.add(this.overlays.group);
     this.cameras.ceiling = L.ceiling;
     this.cameras.keepOut = this.env.keepOut;
+    this.cameras.parkedMirrors = this.env.mirrors;
     // Orbit opens on the road side of a street (not inside the buildings).
     this.cameras.orbitSide = L.target.curb ? Math.sign(L.target.curb.n.x) || 1 : 1;
     this.setVehicle(built.spec);

@@ -41,12 +41,20 @@ export const LAYER_CEILING = 1;
 export const LAYER_BACKUP = 2;
 export const LAYER_OVERLAY = 3;
 
+/** A side mirror housing in the world, with the heading of its car. */
+export interface MirrorSpot {
+  pos: THREE.Vector3;
+  heading: number;
+}
+
 export interface Environment {
   group: THREE.Group;
   lights: THREE.Light[];
   sun: THREE.DirectionalLight | null;
   /** Volumes the chase camera must stay out of (awnings, umbrellas, canopies, lamp heads, tree crowns). */
   keepOut: THREE.Box3[];
+  /** Side mirrors of the parked cars, to line your own mirror up with. */
+  mirrors: MirrorSpot[];
   dispose(): void;
 }
 
@@ -211,7 +219,8 @@ export function buildEnvironment(b: BuiltScenario): Environment {
 
   // Parked cars (instanced per model and part) with contact shadows.
   const cars = L.obstacles.filter((o) => o.kind === 'car' || o.kind === 'luxury');
-  if (cars.length) group.add(buildInstancedCars(cars, track));
+  const mirrors: MirrorSpot[] = [];
+  if (cars.length) group.add(buildInstancedCars(cars, track, mirrors));
 
   // Concrete wheel stops (visual only).
   const stops = L.decor.filter((d): d is Extract<Decor, { type: 'wheelStop' }> => d.type === 'wheelStop');
@@ -319,6 +328,7 @@ export function buildEnvironment(b: BuiltScenario): Environment {
     group,
     lights,
     keepOut: props.keepOut,
+    mirrors,
     sun: null,
     dispose() {
       for (const d of disposables) d.dispose();
@@ -411,7 +421,7 @@ function buildDecor(
 
 type Track = <T extends { dispose(): void }>(x: T) => T;
 
-function buildInstancedCars(cars: ObstacleDef[], track: Track): THREE.Group {
+function buildInstancedCars(cars: ObstacleDef[], track: Track, mirrors: MirrorSpot[]): THREE.Group {
   const g = new THREE.Group();
   g.name = 'parked-cars';
   const mats = batchMaterials();
@@ -447,6 +457,7 @@ function buildInstancedCars(cars: ObstacleDef[], track: Track): THREE.Group {
       const pos = new THREE.Vector3(s.cx - Math.sin(s.heading) * off, 0, s.cz - Math.cos(s.heading) * off);
       m4.compose(pos, q, new THREE.Vector3(sx, 1, sz));
       for (const p of parts) p.setMatrixAt(i, m4);
+      if (batch.mirror) for (const side of [1, -1]) mirrors.push({ pos: batch.mirror.clone().setX(batch.mirror.x * side).applyMatrix4(m4), heading: s.heading });
       parts[0].setColorAt(i, color.setHex(c.color ?? 0xaaaaaa));
       shadowMats.push(new THREE.Matrix4().compose(new THREE.Vector3(s.cx, 0.012, s.cz), q, new THREE.Vector3(s.w * 1.12, 1, s.l * 1.06)));
     });
