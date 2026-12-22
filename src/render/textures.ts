@@ -1,5 +1,6 @@
 // Procedural canvas textures (asphalt, concrete, hazard stripes, brick, grass,
-// building windows). Cached per key; nothing is downloaded.
+// signs). Cached per key. The ground and wall ones are what you see until the
+// photo surfaces in photoTextures.ts load, or when they can't.
 
 import * as THREE from 'three';
 
@@ -140,22 +141,6 @@ export function brickTexture() {
         const tone = 120 + Math.random() * 40;
         g.fillStyle = `rgb(${tone + 20},${tone * 0.55},${tone * 0.45})`;
         g.fillRect(x + 2, r * bh + 2, bw - 4, bh - 4);
-      }
-    }
-  });
-}
-
-export function windowsTexture(tint: number) {
-  const key = `windows-${tint}`;
-  return canvasTexture(key, 256, 512, (g) => {
-    const c = new THREE.Color(tint);
-    g.fillStyle = `#${c.getHexString()}`;
-    g.fillRect(0, 0, 256, 512);
-    for (let y = 20; y < 512; y += 52) {
-      for (let x = 14; x < 256; x += 48) {
-        const lit = Math.random() < 0.25;
-        g.fillStyle = lit ? 'rgba(255,226,160,0.85)' : 'rgba(40,52,64,0.85)';
-        g.fillRect(x, y, 30, 34);
       }
     }
   });
@@ -311,80 +296,16 @@ export function contactShadowTexture() {
   return t;
 }
 
-/** Upper-floor facade: 4 bays × 3 floors (8 m × 9.6 m per tile), tinted wall. */
-export function facadeTexture(tint: number) {
-  return canvasTexture(`facade-${tint}`, 512, 512, (g) => {
-    const c = new THREE.Color(tint);
-    const base = [c.r, c.g, c.b].map((v) => Math.round(v * 255)) as [number, number, number];
-    noise(g, 512, 512, base, 18, 7000, 1.6, tint % 97);
-    const r = seeded(tint % 1000 + 3);
-    const floorH = 512 / 3;
-    for (let f = 0; f < 3; f++) {
-      const y0 = f * floorH;
-      // Spandrel band.
-      g.fillStyle = 'rgba(0,0,0,0.08)';
-      g.fillRect(0, y0 + floorH - 18, 512, 18);
-      for (let b = 0; b < 4; b++) {
-        const x = b * 128 + 26;
-        const w = 76;
-        const y = y0 + 34;
-        const h = 98;
-        g.fillStyle = 'rgba(235,235,230,0.85)'; // frame
-        g.fillRect(x - 5, y - 5, w + 10, h + 10);
-        const lit = r() < 0.22;
-        const grd = g.createLinearGradient(0, y, 0, y + h);
-        if (lit) {
-          grd.addColorStop(0, 'rgb(255,226,170)');
-          grd.addColorStop(1, 'rgb(214,170,110)');
-        } else {
-          grd.addColorStop(0, 'rgb(122,146,170)');
-          grd.addColorStop(0.55, 'rgb(46,58,72)');
-          grd.addColorStop(1, 'rgb(30,36,44)');
-        }
-        g.fillStyle = grd;
-        g.fillRect(x, y, w, h);
-        g.fillStyle = 'rgba(235,235,230,0.9)'; // mullion + transom
-        g.fillRect(x + w / 2 - 2, y, 4, h);
-        g.fillRect(x, y + 30, w, 4);
-        g.fillStyle = 'rgba(200,198,190,0.95)'; // sill
-        g.fillRect(x - 9, y + h + 5, w + 18, 7);
-        if (!lit && r() < 0.35) {
-          g.fillStyle = 'rgba(235,232,220,0.55)'; // blinds
-          g.fillRect(x, y, w, 20 + r() * 40);
-        }
-      }
+/** Road paint: slightly dirty, with pits where the asphalt shows through. Tile = 1 m. */
+export function wornPaintTexture() {
+  return canvasTexture('worn-paint', 256, 256, (g) => {
+    noise(g, 256, 256, [236, 236, 232], 22, 5000, 3, 41);
+    const r = seeded(43);
+    for (let i = 0; i < 900; i++) {
+      g.fillStyle = `rgba(70,70,72,${0.15 + r() * 0.5})`;
+      const d = 0.6 + r() * r() * 3.4;
+      g.fillRect(r() * 256, r() * 256, d, d);
     }
-  });
-}
-
-/** Ground-floor storefront (8 m × 4.2 m per tile): glazing, door, sign band, plinth. */
-export function storefrontTexture(tint: number) {
-  return canvasTexture(`store-${tint}`, 512, 256, (g) => {
-    const c = new THREE.Color(tint).multiplyScalar(0.6);
-    g.fillStyle = `#${c.getHexString()}`;
-    g.fillRect(0, 0, 512, 256);
-    const r = seeded(tint % 991 + 7);
-    const signs = ['#2f6fd6', '#c0392b', '#1e8449', '#b9770e', '#6c3483', '#2c3e50'];
-    g.fillStyle = signs[Math.floor(r() * signs.length)];
-    g.fillRect(16, 20, 480, 34);
-    g.fillStyle = 'rgba(255,255,255,0.85)';
-    for (let i = 0; i < 9; i++) g.fillRect(60 + i * 44, 32, 26, 10);
-    const grd = g.createLinearGradient(0, 64, 0, 236);
-    grd.addColorStop(0, 'rgb(150,170,188)');
-    grd.addColorStop(0.4, 'rgb(52,64,78)');
-    grd.addColorStop(1, 'rgb(28,32,38)');
-    g.fillStyle = grd;
-    g.fillRect(16, 64, 480, 172);
-    g.fillStyle = 'rgba(255,214,150,0.25)'; // interior light
-    g.fillRect(40, 150, 420, 80);
-    g.fillStyle = '#2a2c30';
-    for (const x of [16, 136, 256, 376, 492]) g.fillRect(x - 4, 64, 8, 172);
-    g.fillStyle = '#1b1d20'; // door
-    g.fillRect(220, 100, 72, 136);
-    g.fillStyle = 'rgba(160,180,200,0.6)';
-    g.fillRect(228, 108, 56, 90);
-    g.fillStyle = '#55524c'; // plinth
-    g.fillRect(0, 236, 512, 20);
   });
 }
 
@@ -480,23 +401,4 @@ export function signUv(text: (typeof SIGN_ROWS)[number], aspect: number): [numbe
   const v1 = 1 - i / SIGN_ROWS.length;
   const pad = 0.5 / (128 * SIGN_ROWS.length);
   return [0.5 - half, v0 + pad, 0.5 + half, v1 - pad];
-}
-
-/** Emission for storefronts: warm lit shop windows, everything else black (matches storefrontTexture). */
-export function storefrontGlowTexture() {
-  return canvasTexture('store-glow', 512, 256, (g) => {
-    g.fillStyle = '#000';
-    g.fillRect(0, 0, 512, 256);
-    const grd = g.createLinearGradient(0, 64, 0, 236);
-    grd.addColorStop(0, 'rgba(255,214,160,0.35)');
-    grd.addColorStop(0.5, 'rgba(255,200,140,0.75)');
-    grd.addColorStop(1, 'rgba(255,190,120,0.9)');
-    g.fillStyle = grd;
-    g.fillRect(16, 64, 480, 172);
-    g.fillStyle = '#000';
-    for (const x of [16, 136, 256, 376, 492]) g.fillRect(x - 4, 64, 8, 172);
-    g.fillRect(220, 100, 72, 136);
-    g.fillStyle = 'rgba(255,220,170,0.5)';
-    g.fillRect(228, 108, 56, 90);
-  });
 }

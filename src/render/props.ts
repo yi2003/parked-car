@@ -9,10 +9,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuiltScenario, Decor, Lighting, PropKind } from '../levels/scenarios';
+import { foliageMaterial } from './facades';
 import { signAtlasTexture, signUv, stripeAtlasTexture, stripeBandV, SIGN_ROWS } from './textures';
 
 type Track = <T extends { dispose(): void }>(x: T) => T;
-type MatKey = 'matte' | 'metal' | 'fabric' | 'sign' | 'lamp' | 'cone' | 'decal';
+type MatKey = 'matte' | 'metal' | 'fabric' | 'sign' | 'lamp' | 'cone' | 'decal' | 'leaf';
 
 const SKIN = [0xe0b48f, 0xc68a62, 0x8d5a3b, 0xf1c9a5, 0x6b4430, 0xd9a27a];
 const SHIRT = [0x2f6fd6, 0xc0392b, 0xf0f0ea, 0x2e7d4f, 0xe7a33c, 0x6c3483, 0x34495e, 0xd35d6e];
@@ -29,7 +30,7 @@ const GLOW: Record<Lighting, { head: number; cone: number; sign: number }> = {
 };
 
 class Soup {
-  readonly parts: Record<MatKey, THREE.BufferGeometry[]> = { matte: [], metal: [], fabric: [], sign: [], lamp: [], cone: [], decal: [] };
+  readonly parts: Record<MatKey, THREE.BufferGeometry[]> = { matte: [], metal: [], fabric: [], sign: [], lamp: [], cone: [], decal: [], leaf: [] };
   private m = new THREE.Matrix4();
 
   /** Add `geo` (consumed) under `place` · `local`, tinted `color`, with optional UV rewrite. */
@@ -206,6 +207,7 @@ export function buildProps(b: BuiltScenario, track: Track): PropsResult {
     lamp: new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x111111, emissive: 0xffd9a0, emissiveIntensity: glow.head }),
     cone: new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: glow.cone, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: true }),
     decal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    leaf: foliageMaterial(),
   };
   for (const k of Object.keys(soup.parts) as MatKey[]) {
     const list = soup.parts[k];
@@ -217,7 +219,7 @@ export function buildProps(b: BuiltScenario, track: Track): PropsResult {
     list.forEach((g) => g.dispose());
     const mesh = new THREE.Mesh(geo, track(mats[k]));
     mesh.name = `props-${k}`;
-    mesh.castShadow = k === 'matte' || k === 'metal' || k === 'fabric';
+    mesh.castShadow = k === 'matte' || k === 'metal' || k === 'fabric' || k === 'leaf';
     mesh.receiveShadow = k !== 'cone' && k !== 'lamp';
     if (k === 'cone') mesh.renderOrder = 2;
     group.add(mesh);
@@ -236,6 +238,24 @@ function addCone(soup: Soup, x: number, y: number, z: number, r: number) {
   for (let i = 0; i < p.count; i++) {
     const k = Math.max(0, Math.min(1, p.getY(i) / y)) ** 1.5;
     col.setXYZ(i, k, 0.79 * k, 0.54 * k);
+  }
+}
+
+/** A low shrub: leaf cards around an ellipsoid (half sizes rx, ry, rz) centered at height y. */
+function addShrub(soup: Soup, P: THREE.Matrix4, y: number, rx: number, rz: number, ry: number) {
+  const N = 26;
+  for (let i = 0; i < N; i++) {
+    const t = 1 - (1.5 * (i + 0.5)) / N; // skip the underside
+    const a = i * 2.39996;
+    const s = Math.sqrt(1 - t * t);
+    const out = new THREE.Vector3(Math.cos(a) * s, t, Math.sin(a) * s);
+    const g = new THREE.PlaneGeometry(0.42, 0.42);
+    g.rotateZ(a * 3);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), out.clone().add(new THREE.Vector3(Math.sin(i * 5) * 0.5, 0.2, Math.cos(i * 7) * 0.5)).normalize()));
+    const n = g.getAttribute('normal');
+    for (let k = 0; k < n.count; k++) n.setXYZ(k, out.x, out.y, out.z);
+    const shade = 0.55 + 0.4 * Math.max(0, t);
+    soup.add('leaf', g, P, L(out.x * rx * 0.75, y + out.y * ry * 0.75, out.z * rz * 0.75), new THREE.Color(shade, shade, shade).getHex());
   }
 }
 
@@ -277,13 +297,20 @@ function buildProp(
       const body = v === 1 ? 0xb8b4aa : 0x8a6040;
       soup.add('matte', box(1.1, 0.48, 0.44), P, null, body);
       soup.add('matte', box(1.04, 0.04, 0.38), P, L(0, 0.46), 0x3b2a1c);
-      soup.add('matte', new THREE.IcosahedronGeometry(0.42, 1), P, L(0, 0.72, 0, 0, 0.4, 0, 1.25, 0.7, 0.5), 0x3f7a34);
-      soup.add('matte', new THREE.IcosahedronGeometry(0.22, 1), P, L(0.32, 0.86, 0.02), v === 1 ? 0xd35d8a : 0xe9c46a);
+      addShrub(soup, P, 0.64, 0.5, 0.24, 0.2);
+      // Blossoms scattered over the top of the shrub.
+      for (let i = 0; i < 16; i++) {
+        const a = i * 2.4;
+        const q = Math.sqrt((i + 0.5) / 16);
+        const y = 0.66 + 0.2 * Math.sqrt(1 - q * q * 0.8);
+        soup.add('matte', new THREE.IcosahedronGeometry(0.035, 0), P, L(Math.cos(a) * q * 0.5, y, Math.sin(a) * q * 0.2, a, a), v === 1 ? 0xd35d8a : 0xe9c46a);
+      }
       break;
     }
     case 'planterRound': {
       soup.add('matte', cyl(0.5, 0.58, 0.55, 16), P, null, 0xbdb8ad);
-      soup.add('matte', new THREE.IcosahedronGeometry(0.5, 1), P, L(0, 0.85, 0, 0, 0, 0, 1, 0.75, 1), 0x46803a);
+      soup.add('matte', cyl(0.46, 0.46, 0.02, 16), P, L(0, 0.54), 0x3b2a1c);
+      addShrub(soup, P, 0.8, 0.44, 0.44, 0.3);
       break;
     }
     case 'bin': {

@@ -13,6 +13,7 @@ import { TrafficRenderer } from './trafficRenderer';
 import type { Simulation } from '../game/simulation';
 import { buildEnvironment, contactShadows, type Environment } from './environment';
 import { disposeEnvironmentMaps, environmentMap } from './envMap';
+import { loadSky } from './photoTextures';
 import { Overlays } from './overlays';
 import { CameraRig, type CameraMode } from './cameraRig';
 
@@ -27,14 +28,37 @@ interface Mood {
   headlights: number;
   /** Strength of the procedural environment map (reflections + soft fill). */
   env: number;
+  /** Brightness of the photo sky, and its color at the horizon (scripts/build-scene-textures.mjs prints it). */
+  photo?: { intensity: number; haze: number };
 }
 
 const MOODS: Record<Lighting, Mood> = {
-  day: { sky: 0xa9cdf0, fog: [60, 190], hemi: [0xe4f1ff, 0x5b5648, 0.55], sun: 2.6, sunColor: 0xfff4e0, sunDir: [-0.45, 1, 0.3], exposure: 1.0, headlights: 0.45, env: 0.75 },
-  overcast: { sky: 0xb9c1ca, fog: [45, 150], hemi: [0xdde3ea, 0x55524c, 0.85], sun: 0.9, sunColor: 0xeef2f7, sunDir: [0.3, 1, 0.2], exposure: 1.05, headlights: 0.8, env: 0.85 },
-  dusk: { sky: 0x2b2a45, fog: [25, 110], hemi: [0x6a6fa8, 0x2a2018, 0.3], sun: 0.55, sunColor: 0xff9a5a, sunDir: [-1, 0.35, -0.6], exposure: 1.15, headlights: 2.4, env: 0.7 },
+  day: { sky: 0xa9cdf0, fog: [60, 190], hemi: [0xe4f1ff, 0x5b5648, 0.55], sun: 3.4, sunColor: 0xfff0d8, sunDir: [-0.45, 0.62, 0.3], exposure: 1.0, headlights: 0.45, env: 0.75, photo: { intensity: 1, haze: 0xbfc5d7 } },
+  overcast: { sky: 0xb9c1ca, fog: [45, 150], hemi: [0xdde3ea, 0x55524c, 0.85], sun: 0.9, sunColor: 0xeef2f7, sunDir: [0.3, 1, 0.2], exposure: 1.05, headlights: 0.8, env: 0.85, photo: { intensity: 0.95, haze: 0xafafb5 } },
+  dusk: { sky: 0x2b2a45, fog: [25, 110], hemi: [0x6a6fa8, 0x2a2018, 0.3], sun: 0.55, sunColor: 0xff9a5a, sunDir: [-1, 0.35, -0.6], exposure: 1.15, headlights: 2.4, env: 0.7, photo: { intensity: 0.3, haze: 0x988d88 } },
   garage: { sky: 0x0d0f12, fog: [14, 48], hemi: [0x9aa6b8, 0x2a2826, 0.22], sun: 0.45, sunColor: 0xdfe8ff, sunDir: [0.2, 1, 0.1], exposure: 1.1, headlights: 2.6, env: 1.0 },
 };
+
+/**
+ * Scene color that reaches the screen as `target` after ACES tone mapping. The sky
+ * picture is shown as it is, so fog needs this to fade into the same color.
+ */
+function beforeToneMapping(target: THREE.Color, exposure: number): THREE.Color {
+  const aces = (c: THREE.Color) => {
+    const [r, g, b] = [c.r, c.g, c.b].map((v) => (v * exposure) / 0.6);
+    const fit = (v: number) => (v * (v + 0.0245786) - 0.000090537) / (v * (0.983729 * v + 0.432951) + 0.238081);
+    const x = fit(0.59719 * r + 0.35458 * g + 0.04823 * b);
+    const y = fit(0.076 * r + 0.90834 * g + 0.01566 * b);
+    const z = fit(0.0284 * r + 0.13383 * g + 0.83777 * b);
+    return [1.60475 * x - 0.53108 * y - 0.07367 * z, -0.10208 * x + 1.10813 * y - 0.00605 * z, -0.00327 * x - 0.07276 * y + 1.07602 * z];
+  };
+  const out = target.clone();
+  for (let i = 0; i < 12; i++) {
+    const [r, g, b] = aces(out);
+    out.setRGB((out.r * target.r) / Math.max(1e-4, r), (out.g * target.g) / Math.max(1e-4, g), (out.b * target.b) / Math.max(1e-4, b));
+  }
+  return out;
+}
 
 const coarsePointer = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
@@ -69,6 +93,7 @@ export class SceneManager {
   private playerShadow: THREE.InstancedMesh | null = null;
   private shadowDisposables: { dispose(): void }[] = [];
   private vehicleToken = 0;
+  private skyToken = 0;
   onVehicleSource?: (src: 'glb' | 'procedural') => void;
 
   constructor(private canvas: HTMLCanvasElement) {
@@ -97,6 +122,7 @@ export class SceneManager {
     this.renderer.toneMappingExposure = this.mood.exposure;
     this.scene.environment = environmentMap(this.renderer, L.lighting);
     this.scene.environmentIntensity = this.mood.env;
+    this.usePhotoSky(L.lighting);
 
     const hemi = new THREE.HemisphereLight(this.mood.hemi[0], this.mood.hemi[1], this.mood.hemi[2]);
     const sun = new THREE.DirectionalLight(this.mood.sunColor, this.mood.sun);
@@ -148,6 +174,24 @@ export class SceneManager {
     if (L.traffic) this.traffic = new TrafficRenderer(this.scene, () => this.mood.headlights);
   }
 
+  /** Swap the flat sky for the photo one (background, matching fog and reflections) once it is loaded. */
+  private usePhotoSky(lighting: Lighting) {
+    const mood = this.mood;
+    const token = ++this.skyToken;
+    if (lighting === 'garage' || !mood.photo) return;
+    const { intensity, haze } = mood.photo;
+    loadSky(lighting)
+      .then((sky) => {
+        if (token !== this.skyToken) return;
+        this.scene.background = sky;
+        this.scene.backgroundIntensity = intensity;
+        const horizon = new THREE.Color(haze).multiplyScalar(intensity);
+        this.scene.fog = new THREE.Fog(beforeToneMapping(horizon, mood.exposure), mood.fog[0], mood.fog[1]);
+        this.scene.environment = environmentMap(this.renderer, lighting, sky);
+      })
+      .catch(() => undefined); // offline: keep the flat sky
+  }
+
   private setVehicle(spec: VehicleSpec) {
     this.spec = spec;
     const token = ++this.vehicleToken;
@@ -182,6 +226,7 @@ export class SceneManager {
   }
 
   private clearScenario() {
+    this.skyToken++;
     this.vehicleToken++;
     for (const o of this.moodObjs) this.scene.remove(o);
     this.moodObjs = [];

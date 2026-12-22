@@ -193,7 +193,7 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a steer
 | `src/learn/guide.ts` | Step-by-step guidance state machine per maneuver |
 | `src/assets/carBuilder.ts` | Sculpted car generator (lofted superellipse body, wheel arches, greenhouse, lamps, grille, plates, multi-spoke rims, clearcoat paint, cockpit with dash, binnacle and steering wheel). Source of the shipped `.glb` files and of the procedural fallback |
 | `src/assets/vehicleLoader.ts`, `proceduralCar.ts`, `carBatches.ts` | `.glb` + Draco loader following the Blender contract (preloaded at startup), procedural fallback with the identical node hierarchy, instanced parked-car batches with per-car paint |
-| `src/render/*` | Scene and lighting moods with procedural PMREM reflection maps, procedural environments (instanced parked cars with contact shadows, wheel stops, pillars, merged buildings with backlit shop windows, instanced trees, garage ramp portal), merged street props (`props.ts`), pooled traffic rigs (`trafficRenderer.ts`), ground overlays, camera rig (top / chase / driver / orbit + 30 Hz mirror and backup render targets), driver cockpit (`cockpit/`: cabin measurement, procedural textures, geometry, live cluster / screen painters) |
+| `src/render/*` | Scene and lighting moods with photo skies, matching fog and PMREM reflection maps, environments with photo surfaces (`photoTextures.ts`, with drawn fallbacks in `textures.ts`), painted building fronts and leaf cards (`facades.ts`) (instanced parked cars with contact shadows, wheel stops, pillars, merged buildings with backlit shop windows, instanced trees, garage ramp portal), merged street props (`props.ts`), pooled traffic rigs (`trafficRenderer.ts`), ground overlays, camera rig (top / chase / driver / orbit + 30 Hz mirror and backup render targets), driver cockpit (`cockpit/`: cabin measurement, procedural textures, geometry, live cluster / screen painters) |
 | `src/replay/*` | Attempt recorder (typed-array keyframes + timeline events), interpolating player driving a never-stepped `Simulation`, trajectory ribbon |
 | `src/video/videoExporter.ts` | MediaRecorder capture: mime negotiation, 16:9 / 9:16 composite canvas with overlay, Web Audio track, download naming |
 | `src/audio/sfx.ts` | Synthesized Web Audio: engine, gear click, tire scrub, curb thud, crunch, horn, PDC |
@@ -206,3 +206,8 @@ Dev helpers: `npx vite-node scripts/solve-all.ts [id]` prints every demo plan,
 `npm run build:vehicles [-- id]` rebuilds the vehicle `.glb` files in Blender
 (`BLENDER=/path/to/blender`, 4.2+; see the asset guide), and
 `/dev/vehicle-viewer.html` previews a model on the dev server.
+
+## Scene photo credits
+
+The skies and the road, pavement, brick, concrete, grass and bark photos in `public/textures/` come from
+[Poly Haven](https://polyhaven.com) (CC0). `scripts/build-scene-textures.mjs` downloads and prepares them.
