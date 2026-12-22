@@ -174,6 +174,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
               <tr><td>1 2 3 4 · Q / E</td><td>P R N D manually (interlock: &lt; 1.5 km/h)</td></tr>
               <tr><td>C</td><td>Cycle camera: top / chase / driver / orbit</td></tr>
               <tr><td>Z / X · V</td><td>Glance left / right · driver view width (Normal / Wide / Ultra-wide)</td></tr>
+              <tr><td>G</td><td>See-through car: doors, pillars and dash fade so you can see the cars and curb beside you (driver view)</td></tr>
               <tr><td>F</td><td>Head tracking with your webcam: turn your head a little and the driver's view turns with you (runs on your device; nothing is uploaded)</td></tr>
               <tr><td>B</td><td>Backup camera (auto in R)</td></tr>
               <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>

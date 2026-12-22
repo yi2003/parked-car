@@ -76,6 +76,11 @@ so phones in portrait get a much wider view too. Driving forward, the camera als
 into the turn (up to ~15° at full lock), like a driver turning their head; `Z`/`X` and dragging
 still look further around.
 
+**See-through car** (`G`, the **See-through** pill, or the mobile menu; on by default): in the driver
+view the doors, pillars and the passenger half of the dashboard turn to tinted glass, so the car parked
+beside you, the curb and the gap stay in sight. The gauges, steering wheel and the road ahead stay solid.
+It draws the scene twice, so switch it off if a slow device stutters (`src/render/seeThrough.ts`).
+
 **Head tracking** (`F`, the **Head track** pill, or the mobile menu): the webcam / front camera
 follows your head. Turn your head a little to the right and the driver's view turns right — amplified,
 so about 28° of head turn looks ~85° to the side (out of the passenger window at the car next to you),

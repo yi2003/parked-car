@@ -234,3 +234,23 @@ describe('phone landscape insets', () => {
       }
   });
 });
+
+describe('see-through car', () => {
+  it('keeps the road ahead solid and shows the car beside you, sooner on the passenger side', async () => {
+    const { SEE_THROUGH, seeThroughAt } = await import('../src/render/seeThrough');
+    expect(seeThroughAt(0)).toBe(0);
+    expect(seeThroughAt(0.15)).toBe(0);
+    expect(seeThroughAt(-0.5)).toBe(0);
+    expect(seeThroughAt(0.5)).toBeGreaterThan(0.6);
+    expect(seeThroughAt(Math.PI / 2)).toBe(SEE_THROUGH.strength);
+    expect(seeThroughAt(-Math.PI / 2)).toBe(SEE_THROUGH.strength);
+  });
+
+  it('keeps the desktop right mirror up in the sky, off the car parked on the right', async () => {
+    const { insetLayout } = await import('../src/render/cameraRig');
+    for (const [w, h] of [[1280, 720], [1440, 800], [1920, 1080]]) {
+      const r = insetLayout(w, h, 'cockpit', false, false).find((x) => x.id === 'mirrorR')!;
+      expect(r.y + r.h).toBeLessThan(h * 0.37);
+    }
+  });
+});

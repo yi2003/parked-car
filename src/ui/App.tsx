@@ -222,6 +222,11 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
             View: {VIEW_LABELS[hud.viewWidth]}
           </button>
         )}
+        {hud.camera === 'cockpit' && (
+          <button className={`pill ${hud.seeThrough ? 'on' : ''}`} onClick={() => engine.onAction({ type: 'seeThrough' })} title="See the cars and curb beside you through the doors and dash (G)" aria-pressed={hud.seeThrough}>
+            See-through
+          </button>
+        )}
         <button
           className={`pill ${hud.head === 'off' || hud.head === 'denied' || hud.head === 'error' ? '' : 'on'}`}
           onClick={() => engine.onAction({ type: 'head' })}

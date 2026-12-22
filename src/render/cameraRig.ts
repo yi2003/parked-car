@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LAYER_INTERIOR, type VehicleRig } from '../assets/vehicleLoader';
 import { LAYER_BACKUP, LAYER_CEILING, LAYER_OVERLAY } from './environment';
+import { SeeThrough } from './seeThrough';
 
 export type CameraMode = 'top' | 'chase' | 'cockpit' | 'orbit';
 export const CAMERA_MODES: CameraMode[] = ['top', 'chase', 'cockpit', 'orbit'];
@@ -92,7 +93,7 @@ export function insetLayout(width: number, height: number, mode: CameraMode, bac
   const mobile = compact;
   const portrait = height > width;
   // portrait: under the strip and the status line; narrow desktop: under the two-row top bar (styles.css).
-  const top = compact ? (portrait ? 164 : 64) : width <= 1080 ? 102 : 64;
+  const top = compact ? (portrait ? 164 : 64) : width <= 1800 ? 102 : 64;
   if (mode === 'cockpit') {
     const mw = mobile ? Math.min(portrait ? 118 : 150, (width - 40) / 3, (height * 0.26 * MIRROR_W) / MIRROR_H) : Math.min(256, Math.max(170, width * 0.17));
     const mh = (mw * MIRROR_H) / MIRROR_W;
@@ -106,10 +107,11 @@ export function insetLayout(width: number, height: number, mode: CameraMode, bac
       out.push({ id: 'mirrorR', x: x0 + gap * 3 + mw + rw, y: top, w: mw, h: mh, label: 'R' });
     } else {
       out.push({ id: 'mirrorRear', x: (width - rw) / 2, y: top, w: rw, h: rh, label: 'REAR' });
-      // Side mirrors sit low in the corners, clear of the HUD panels and the windshield.
+      // Left mirror low in the corner, under the HUD panel; the right one up against the sky, so the
+      // car parked on the right shows below it.
       const my = Math.max(height * 0.44, Math.min(height * 0.6, height - mh - 175));
       out.push({ id: 'mirrorL', x: 16, y: my, w: mw, h: mh, label: 'L' });
-      out.push({ id: 'mirrorR', x: width - mw - 16, y: my, w: mw, h: mh, label: 'R' });
+      out.push({ id: 'mirrorR', x: width - mw - 16, y: top, w: mw, h: mh, label: 'R' });
     }
   }
   if (backup) {
@@ -147,6 +149,9 @@ export class CameraRig {
   /** Driver-view width setting, and the automatic look into turns (smoothed, rad, + = left). */
   viewWidth: ViewWidth = 'wide';
   autoLook = true;
+  /** Turn the sides of the car to glass in the driver view. */
+  seeThrough = true;
+  private glass = new SeeThrough();
   /** Webcam head tracking (rad, + = right / up); while active it replaces the automatic look. */
   head = { active: false, yaw: 0, pitch: 0 };
   /** How far the driver's view is turned to the right (rad, − = left), from all sources. */
@@ -431,7 +436,10 @@ export class CameraRig {
     // The top-down camera hovers 60 m up: fog would black out garage/dusk scenes.
     const fog = scene.fog;
     if (this.mode === 'top' || this.mode === 'orbit') scene.fog = null;
+    const glass = this.mode === 'cockpit' && this.seeThrough;
+    if (glass) this.glass.capture(renderer, scene, this.cockpit, rig.root);
     renderer.render(scene, this.active);
+    if (glass) this.glass.blend(renderer, this.cockpit, rig.root);
     scene.fog = fog;
 
     if (!this.insets.length) return;
@@ -450,6 +458,7 @@ export class CameraRig {
   }
 
   dispose() {
+    this.glass.dispose();
     for (const m of this.mirrors) m.rt.dispose();
     for (const q of this.quads.values()) {
       q.geometry.dispose();

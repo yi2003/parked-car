@@ -28,6 +28,7 @@ export type Action =
   | { type: 'mute' }
   | { type: 'traffic' }
   | { type: 'view' }
+  | { type: 'seeThrough' }
   | { type: 'head' }
   | { type: 'demo' }
   | { type: 'close' } // put the result card away
@@ -121,7 +122,10 @@ export class InputManager {
   private steerSrc: Source = 'kb';
   private driveSrc: Source = 'kb';
   private stickThrottle = 0;
-  glance = 0;
+  /** Looking out of a side window (−1 left, +1 right); works while a demo or replay runs too. */
+  get glance() {
+    return this.has('KeyZ') ? -1 : this.has('KeyX') ? 1 : 0;
+  }
 
   constructor(
     private onAction: (a: Action) => void,
@@ -214,6 +218,8 @@ export class InputManager {
         return this.onAction({ type: 'head' });
       case 'KeyV':
         return this.onAction({ type: 'view' });
+      case 'KeyG':
+        return this.onAction({ type: 'seeThrough' });
       case 'KeyT':
         return this.onAction({ type: 'traffic' });
       case 'KeyP':
@@ -257,7 +263,6 @@ export class InputManager {
     this.tapped.clear();
     const left = this.has('KeyA', 'ArrowLeft');
     const right = this.has('KeyD', 'ArrowRight');
-    this.glance = this.has('KeyZ') ? -1 : this.has('KeyX') ? 1 : 0;
     if (left || right) this.steerSrc = 'kb';
     else if (this.sticks.enabled && (this.sticks.xHeld || this.wheel.held || this.wheel.center)) this.steerSrc = 'stick';
     if (this.wheel.held || this.wheel.center) this.wheelMode = true;
