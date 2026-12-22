@@ -127,7 +127,10 @@ camera following. `A/D` `←/→` turn the wheel gently at first (a tap is a ~15
 `Space` handbrake (instant stop) · drag the mouse to look around in chase/driver
 view · `A/D` `←/→` steer · `1–4` or `Q/E` select P/R/N/D manually ·
 `C` camera · `Z/X` glance · `V` driver-view width · `F` head tracking (webcam) · `B` backup cam · `H` overlays · `P` Auto-Demo · `R` reset · `M` mute · `T` traffic on/off.
-Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), Y cycles the camera.
+Gamepad: left stick X steers, right stick Y drives (up forward, centre stop, down reverse; speed follows the deflection), A parks (P), B closes the result card, Y cycles the camera, Start resets.
+
+The game pauses while Help or the phone menu is open. Shifting to P outside the space never ends the
+attempt, and after closing the result card you can drive on and park again.
 
 ## Mobile
 Phones and tablets (coarse pointer, or any window under 900 px wide) get a steering wheel and a drive stick:
@@ -146,7 +149,11 @@ Phones and tablets (coarse pointer, or any window under 900 px wide) get a steer
   **P** next to it parks.
 - Each stick tracks its own `pointerId`, so both thumbs work at once. Scrolling, pinch-zoom,
   double-tap zoom, text selection and long-press menus are all blocked.
-- **Top strip** (all buttons ≥ 44 px):
+- **Phone in landscape** (under 500 px tall): the windshield stays clear. The mirrors sit in the top
+  edge between the buttons, speed / timer / guide step sit over the dashboard, the driver's view is
+  tilted up, and the backup camera takes the rear mirror's place. A **fullscreen** button (not on
+  iPhone, where Safari does not allow it) hides the browser's address bar.
+- **Top strip** in portrait and on tablets (all buttons ≥ 44 px):
   - left: menu, level, timer;
   - centre: gear/speed badge (D / R / BRAKE / P) and repair bill;
   - right: camera, guide lines (backup camera in Challenge) and restart.

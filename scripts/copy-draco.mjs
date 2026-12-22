@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const copies = [
-  ['draco', 'node_modules/three/examples/jsm/libs/draco/gltf', 'public/draco', null],
+  ['draco', 'node_modules/three/examples/jsm/libs/draco/gltf', 'public/draco', ['draco_decoder.js', 'draco_decoder.wasm', 'draco_wasm_wrapper.js']],
   ['mediapipe', 'node_modules/@mediapipe/tasks-vision/wasm', 'public/mediapipe', ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']],
 ];
 for (const [name, from, to, files] of copies) {
@@ -19,7 +19,6 @@ for (const [name, from, to, files] of copies) {
     continue;
   }
   mkdirSync(dst, { recursive: true });
-  if (files) for (const f of files) cpSync(join(src, f), join(dst, f));
-  else cpSync(src, dst, { recursive: true });
+  for (const f of files) cpSync(join(src, f), join(dst, f));
   console.log(`[copy-wasm] ${name} copied to ${to}/`);
 }

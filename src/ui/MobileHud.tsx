@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import type { Engine, HudState } from '../game/engine';
-import { SCENARIOS, getScenario } from '../levels/scenarios';
+import { SCENARIOS, carFits, getScenario } from '../levels/scenarios';
 import { VEHICLE_LIST, type VehicleId } from '../levels/vehicles';
 import { CAMERA_LABELS, VIEW_LABELS } from '../render/cameraRig';
 import { Icon } from './icons';
@@ -15,13 +15,26 @@ import { ChallengePanel, LearnPanel, fmtTime } from './panels';
 
 const ROTATE_KEY = 'parking-sim:rotate-hint';
 
+/** Not on iPhones: Safari there only allows fullscreen for videos. */
+const canFullscreen = typeof document !== 'undefined' && !!document.fullscreenEnabled;
+
+/** Fullscreen hides the browser's address bar, about a third of the height of a phone held sideways. */
+async function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  } catch {
+    /* refused by the browser: stay as we are */
+  }
+}
+
 export function MobileTopBar({ engine, hud, onMenu }: { engine: Engine; hud: HudState; onMenu: () => void }) {
   const def = getScenario(hud.scenarioId);
   const learn = hud.mode === 'learn';
   const moving = hud.speedKmh >= 0.5;
   const badge = hud.gear === 'P' || hud.gear === 'N' ? hud.gear : hud.holding && !moving ? 'BRAKE' : hud.gear;
   return (
-    <header className="m-top glass">
+    <header className={`m-top glass ${hud.replay ? 'replaying' : ''}`}>
       <button className="m-icon" onClick={onMenu} aria-label="Menu and levels">
         <Icon name="menu" size={20} />
       </button>
@@ -39,10 +52,15 @@ export function MobileTopBar({ engine, hud, onMenu }: { engine: Engine; hud: Hud
           <small> km/h</small>
         </span>
       </div>
-      <div className={`m-bill mono ${hud.bill ? 'bad' : ''}`} aria-label="Repair bill">
+      <div className={`m-bill mono ${hud.bill ? 'bad' : 'zero'}`} aria-label="Repair bill">
         ${hud.bill.toLocaleString('en-US')}
       </div>
       <div className="m-tools">
+        {canFullscreen && (
+          <button className="m-icon m-fs" onClick={toggleFullscreen} aria-label="Fullscreen">
+            <Icon name="fullscreen" size={20} />
+          </button>
+        )}
         <button className="m-icon" onClick={() => engine.onAction({ type: 'camera' })} aria-label={`Camera: ${CAMERA_LABELS[hud.camera]}`}>
           <Icon name="camera" size={20} />
         </button>
@@ -144,14 +162,14 @@ export function MobileMenu({ engine, hud, onClose, onHelp }: { engine: Engine; h
             <span className="eyebrow">Car</span>
             <select value={hud.vehicleId} onChange={(e) => (engine.load('learn', hud.scenarioId, e.target.value as VehicleId), onClose())}>
               {VEHICLE_LIST.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} · {v.length.toFixed(2)} m
+                <option key={v.id} value={v.id} disabled={!carFits(getScenario(hud.scenarioId), v.id)}>
+                  {v.name} · {v.length.toFixed(2)} m{carFits(getScenario(hud.scenarioId), v.id) ? '' : " · doesn't fit here"}
                 </option>
               ))}
             </select>
           </label>
         )}
-        {learn ? <LearnPanel engine={engine} hud={hud} compact={false} /> : <ChallengePanel hud={hud} compact={false} />}
+        {learn ? <LearnPanel engine={engine} hud={hud} compact={false} onLeave={onClose} /> : <ChallengePanel hud={hud} compact={false} />}
         <div className="m-grid">
           <button className={`btn ${hud.backup ? 'on' : ''}`} onClick={() => engine.toggleBackup()}>
             <Icon name="backup" /> Backup cam
@@ -183,6 +201,11 @@ export function MobileMenu({ engine, hud, onClose, onHelp }: { engine: Engine; h
           <button className="btn" onClick={() => engine.setVideoAspect(hud.video.aspect === 'landscape' ? 'portrait' : 'landscape')} disabled={!!hud.rec}>
             Video {hud.video.aspect === 'landscape' ? '16:9' : '9:16'}
           </button>
+          {canFullscreen && (
+            <button className="btn" onClick={run(toggleFullscreen)}>
+              <Icon name="fullscreen" /> Fullscreen
+            </button>
+          )}
           <button className="btn" onClick={run(onHelp)}>
             Controls help
           </button>

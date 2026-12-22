@@ -36,6 +36,7 @@ export function ReplayControls({ engine, hud }: { engine: Engine; hud: HudState 
             value={r.t}
             disabled={exporting}
             onChange={(e) => engine.seekReplay(parseFloat(e.target.value))}
+            onPointerUp={(e) => e.currentTarget.blur()}
             aria-label="Replay timeline"
           />
           <div className="ticks" aria-hidden>

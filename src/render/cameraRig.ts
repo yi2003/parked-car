@@ -45,13 +45,50 @@ const MIRROR_W = 256;
 const MIRROR_H = 160;
 const MIRROR_HZ = 30;
 
+/** Phone held sideways: so little height that the HUD has to leave the windshield alone (same limits as styles.css). */
+export function isShortLandscape(width: number, height: number, compact: boolean) {
+  return compact && width > height && height <= 500;
+}
+
+/** Driver-view pitch (rad): slightly down at the dashboard, or level-ish on phones so the road fills the screen. */
+const COCKPIT_PITCH = -0.15;
+const COCKPIT_PITCH_SHORT = 0.05;
+
+/** Widths the phone landscape HUD keeps for the menu button (left) and the tool buttons (right). */
+const SHORT_LEFT = 56;
+const SHORT_RIGHT = 206;
+
 /**
  * Screen layout of mirror / backup insets (shared by WebGL compositing and the React frames).
  * `compact` is the mobile HUD: everything stays in a band under the top strip so the lower
- * corners are free for the thumbsticks.
+ * corners are free for the thumbsticks. Phones in landscape get the mirrors in the top strip itself,
+ * between the buttons; `safe` is the notch / rounded-corner margin on either side.
  */
-export function insetLayout(width: number, height: number, mode: CameraMode, backup: boolean, compact = width < 720): InsetRect[] {
+export function insetLayout(width: number, height: number, mode: CameraMode, backup: boolean, compact = width < 720, safe = { left: 0, right: 0 }): InsetRect[] {
   const out: InsetRect[] = [];
+  if (isShortLandscape(width, height, compact)) {
+    const y = 6;
+    const x0 = safe.left + SHORT_LEFT;
+    const x1 = width - safe.right - SHORT_RIGHT;
+    const gap = 8;
+    const mw = Math.min(150, (x1 - x0 - gap * 2) / 3, (height * 0.26 * MIRROR_W) / MIRROR_H);
+    const mh = (mw * MIRROR_H) / MIRROR_W;
+    const cockpit = mode === 'cockpit';
+    if (cockpit) {
+      out.push({ id: 'mirrorL', x: x0, y, w: mw, h: mh, label: 'L' });
+      out.push({ id: 'mirrorR', x: x1 - mw, y, w: mw, h: mh, label: 'R' });
+    }
+    // One picture in the middle: the backup camera takes the rear mirror's place.
+    if (cockpit || backup) {
+      const room = cockpit ? x1 - x0 - (mw + gap) * 2 : x1 - x0;
+      const w = backup ? Math.min(220, room, height * 0.36 * 1.6) : mw;
+      const lo = cockpit ? x0 + mw + gap : x0;
+      // Outside views keep the middle clear for the car itself.
+      const x = cockpit ? Math.max(lo, Math.min(lo + room - w, (width - w) / 2)) : lo;
+      out.push(backup ? { id: 'backup', x, y, w, h: (w * 200) / 320, label: 'BACKUP' } : { id: 'mirrorRear', x, y, w, h: mh, label: 'REAR' });
+    }
+    return out;
+  }
   const mobile = compact;
   const portrait = height > width;
   // portrait: under the strip and the status line; narrow desktop: under the two-row top bar (styles.css).
@@ -116,6 +153,7 @@ export class CameraRig {
   private lookRight = 0;
   private autoYaw = 0;
   private aspect = 16 / 9;
+  private safe = { left: 0, right: 0 };
   private chasePos = new THREE.Vector3();
   private chaseLook = new THREE.Vector3();
   private chaseInit = false;
@@ -235,6 +273,9 @@ export class CameraRig {
   }
 
   resize(w: number, h: number) {
+    const css = getComputedStyle(document.documentElement);
+    const px = (name: string) => parseFloat(css.getPropertyValue(name)) || 0;
+    this.safe = { left: px('--safe-left'), right: px('--safe-right') };
     const a = w / h;
     for (const c of [this.chase, this.cockpit, this.orbitCam]) {
       c.aspect = a;
@@ -339,7 +380,9 @@ export class CameraRig {
       // Anchors look along +Z; three.js cameras look along -Z.
       this.lookRight = this.glanceSmooth * 1.15 + this.look.yaw - this.autoYaw + this.head.yaw;
       const yaw = Math.PI - this.lookRight;
-      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.15 + this.look.pitch + this.head.pitch, yaw, 0, 'YXZ')));
+      const { clientWidth: w, clientHeight: h } = this.canvas;
+      const pitch = isShortLandscape(w, h, this.compact ?? w < 720) ? COCKPIT_PITCH_SHORT : COCKPIT_PITCH;
+      q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch + this.look.pitch + this.head.pitch, yaw, 0, 'YXZ')));
       this.cockpit.quaternion.copy(q);
       // Lean the head when glancing so the B-pillar does not fill the view.
       this.cockpit.position.add(new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading)).multiplyScalar(-this.glanceSmooth * 0.12 + this.autoYaw * 0.1 - this.head.yaw * 0.08));
@@ -364,7 +407,7 @@ export class CameraRig {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, rig: VehicleRig, time: number) {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
-    this.insets = insetLayout(w, h, this.mode, this.backupEnabled, this.compact ?? undefined);
+    this.insets = insetLayout(w, h, this.mode, this.backupEnabled, this.compact ?? undefined, this.safe);
     // Desktop: looking out of a side window, that side's mirror picture would cover it.
     if (this.mode === 'cockpit' && !(this.compact ?? w < 720)) {
       const hide = this.lookRight > SIDE_LOOK ? 'mirrorR' : this.lookRight < -SIDE_LOOK ? 'mirrorL' : null;

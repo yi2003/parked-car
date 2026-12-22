@@ -24,7 +24,8 @@ export function TrafficStatus({ hud }: { hud: HudState }) {
   );
 }
 
-export function LearnPanel({ engine, hud, compact }: { engine: Engine; hud: HudState; compact: boolean }) {
+/** `onLeave`: the demo starts or the player takes the wheel (the phone menu, which pauses the game, closes). */
+export function LearnPanel({ engine, hud, compact, onLeave }: { engine: Engine; hud: HudState; compact: boolean; onLeave?: () => void }) {
   const [open, setOpen] = useState(!compact);
   const d = hud.demo;
   const demoActive = d.status === 'playing' || d.status === 'paused';
@@ -62,7 +63,7 @@ export function LearnPanel({ engine, hud, compact }: { engine: Engine; hud: HudS
       )}
       <div className="demo">
         <div className="demo-row">
-          <button className="btn primary small" onClick={() => engine.toggleDemo()} disabled={d.status === 'solving'}>
+          <button className="btn primary small" onClick={() => (engine.toggleDemo(), d.status !== 'playing' && onLeave?.())} disabled={d.status === 'solving'}>
             {d.status === 'solving' ? 'Solving…' : d.status === 'playing' ? '❚❚ Pause' : demoActive ? '▶ Resume' : '▶ Auto-Demo'}
           </button>
           {[0.5, 1, 2].map((s) => (
@@ -71,7 +72,7 @@ export function LearnPanel({ engine, hud, compact }: { engine: Engine; hud: HudS
             </button>
           ))}
           {demoActive && (
-            <button className="btn small ghost" onClick={() => engine.stopDemo(true)} title="Take the wheel">
+            <button className="btn small ghost" onClick={() => (engine.stopDemo(true), onLeave?.())} title="Take the wheel">
               Take over
             </button>
           )}
@@ -85,6 +86,7 @@ export function LearnPanel({ engine, hud, compact }: { engine: Engine; hud: HudS
               step={0.05}
               value={demoActive ? d.t : 0}
               onChange={(e) => engine.seekDemo(parseFloat(e.target.value))}
+              onPointerUp={(e) => e.currentTarget.blur()}
               aria-label="Demo timeline"
             />
             <span className="muted mono">
@@ -159,7 +161,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
             <li><b>Right stick</b>: push up to drive forward, pull down to reverse — the further you push, the faster (a slight push crawls). Let go (or rest in the centre band) and the car stops smoothly and holds. Asking for the other direction while rolling stops first, then switches D / R by itself.</li>
             <li><b>P</b> (next to the right stick): park. Shift to P inside the green space to finish.</li>
             <li>Top bar: menu (levels, cars, Auto-Demo, traffic on/off, driver view width, head tracking with the front camera), camera, guide lines, restart. Drag the 3D view to look around; in the driver view the camera also looks into the turn as you steer.</li>
-            <li>A Bluetooth / USB gamepad works the same way: left stick steers, right stick drives, Y switches the camera.</li>
+            <li>A Bluetooth / USB gamepad works the same way: left stick steers, right stick drives, A parks (P), B closes the result, Y switches the camera, Start restarts.</li>
           </ul>
         ) : (
           <table className="keys">
@@ -177,7 +179,7 @@ export function Help({ onClose, touch }: { onClose: () => void; touch: boolean }
               <tr><td>H · P</td><td>Learn overlays · Auto-Demo</td></tr>
               <tr><td>R · M · T</td><td>Reset · Mute · Traffic on/off</td></tr>
               <tr><td>Mouse wheel</td><td>Zoom top-down view</td></tr>
-              <tr><td>Gamepad</td><td>Left stick steers · right stick: up forward, centre stop, down reverse · Y camera</td></tr>
+              <tr><td>Gamepad</td><td>Left stick steers · right stick: up forward, centre stop, down reverse · A park (P) · B close the result · Y camera · Start reset</td></tr>
               <tr><td>REC · Replay</td><td>Record a video · watch the last attempt (top bar)</td></tr>
             </tbody>
           </table>

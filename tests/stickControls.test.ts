@@ -189,6 +189,7 @@ describe('gamepad', () => {
       );
       const run = (secs: number) => {
         for (let t = 0; t < secs; t += FIXED_DT) {
+          input.pollGamepad();
           sim.input = input.sample(FIXED_DT, sim.state.steerWheel, sim.state.gear, sim.state.v);
           sim.step(FIXED_DT);
           sim.events.length = 0;
@@ -210,6 +211,15 @@ describe('gamepad', () => {
       buttons[3].pressed = true;
       run(0.1);
       expect(actions.filter((a) => a === 'camera')).toHaveLength(1);
+      axes[3] = 0;
+      run(2);
+      buttons[0].pressed = true; // A: park
+      run(0.1);
+      expect(sim.state.gear).toBe('P');
+      buttons[1].pressed = buttons[9].pressed = true;
+      run(0.1);
+      expect(actions.filter((a) => a === 'close')).toHaveLength(1);
+      expect(actions.filter((a) => a === 'reset')).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
     }

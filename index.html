@@ -7,9 +7,23 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>ParkSim 3D</title>
     <meta name="description" content="Realistic 3D parking simulator: metric Ackermann physics, live mirrors, Learn & Challenge modes." />
+    <style>
+      /* Shown until the car models are loaded; React then replaces it. */
+      .boot { position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; background: #0f1620; color: #c9d6e3; font: 600 16px system-ui, sans-serif; }
+      .boot-logo { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 14px; background: #2f7cf6; color: #fff; font-size: 34px; font-weight: 800; }
+      .boot-bar { width: 180px; height: 4px; border-radius: 2px; background: #223044; overflow: hidden; }
+      .boot-bar::after { content: ''; display: block; width: 40%; height: 100%; border-radius: 2px; background: #3ea6ff; animation: boot 1.2s ease-in-out infinite alternate; }
+      @keyframes boot { to { transform: translateX(150%); } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div class="boot" role="status">
+        <span class="boot-logo" aria-hidden="true">P</span>
+        <span>Loading ParkSim 3D…</span>
+        <span class="boot-bar" aria-hidden="true"></span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

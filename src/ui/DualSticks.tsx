@@ -17,25 +17,32 @@ import type { Gear } from '../physics/ackermann';
 import { STICK, driveZone } from '../game/input';
 import { maxWheelAngle } from '../levels/vehicles';
 
-const DRIVE_TRAVEL = 70; // px from centre to full throttle
+const PUCK = 62; // px, .stick-puck in styles.css
+const PUCK_MARGIN = 2; // px left at the end of the slot at full throttle
 
 type Axis = 'x' | 'y';
 
-function useStick(engine: Engine, axis: Axis, travel: number, onValue: (v: number, held: boolean) => void) {
+function useStick(engine: Engine, axis: Axis, onValue: (v: number, held: boolean) => void) {
   const root = useRef<HTMLDivElement>(null);
   const puck = useRef<HTMLDivElement>(null);
   const active = useRef<number | null>(null);
+  // px from centre to full deflection: the slot is shorter on phones in landscape.
+  const travelNow = () => {
+    const slot = puck.current?.parentElement;
+    return ((axis === 'x' ? slot?.offsetWidth : slot?.offsetHeight) ?? 206) / 2 - PUCK / 2 - PUCK_MARGIN;
+  };
 
   const place = (v: number, spring: boolean) => {
     const el = puck.current;
     if (!el) return;
+    const travel = travelNow();
     el.style.transition = spring ? 'transform 0.2s cubic-bezier(0.3, 1.5, 0.5, 1)' : 'none';
     el.style.transform = axis === 'x' ? `translate(${v * travel}px, 0)` : `translate(0, ${-v * travel}px)`;
   };
   const read = (e: React.PointerEvent) => {
     const r = root.current!.getBoundingClientRect();
     const d = axis === 'x' ? e.clientX - (r.left + r.width / 2) : r.top + r.height / 2 - e.clientY;
-    return Math.max(-1, Math.min(1, d / travel));
+    return Math.max(-1, Math.min(1, d / travelNow()));
   };
   const release = (e: React.PointerEvent) => {
     if (active.current !== e.pointerId) return;
@@ -223,13 +230,11 @@ function SteeringWheel({ engine }: { engine: Engine }) {
 }
 
 export function DualSticks({ engine, gear, holding }: { engine: Engine; gear: Gear; holding: boolean }) {
-  const drive = useStick(engine, 'y', DRIVE_TRAVEL, (v, held) => {
+  const drive = useStick(engine, 'y', (v, held) => {
     engine.input.sticks.y = v;
     engine.input.sticks.yHeld = held;
     if (drive.root.current) drive.root.current.dataset.zone = held ? driveZone(v) : 'brake';
   });
-
-  const band = STICK.driveBand * DRIVE_TRAVEL;
 
   return (
     <>
@@ -248,7 +253,7 @@ export function DualSticks({ engine, gear, holding }: { engine: Engine; gear: Ge
       <div className="stick stick-drive" ref={drive.root} data-zone="brake" {...drive.handlers} aria-label="Drive stick: up forward, centre stop, down reverse">
         <div className="stick-slot">
           <span className="zone-label fwd">▲ FWD</span>
-          <div className="zone-band" style={{ height: band * 2 }} />
+          <div className="zone-band" style={{ height: `calc((100% - ${PUCK + PUCK_MARGIN * 2}px) * ${STICK.driveBand})` }} />
           <span className={`zone-label brake ${holding ? 'lit' : ''}`}>● STOP</span>
           <span className="zone-label rev">▼ REV</span>
           <div className="stick-puck" ref={drive.puck} />
