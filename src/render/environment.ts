@@ -20,18 +20,21 @@ import {
   brickTexture,
   concreteTexture,
   contactShadowTexture,
-  facadeTexture,
   garageFloorTexture,
   grassTexture,
   groundPatchTexture,
   pillarTexture,
   roofTexture,
   sidewalkTexture,
-  storefrontGlowTexture,
-  storefrontTexture,
   textTexture,
+  wornPaintTexture,
 } from './textures';
+import { facadeMaps, foliageMaterial, storefrontMaps } from './facades';
+import { applySurface } from './photoTextures';
 import { buildProps } from './props';
+
+/** Light thrown back up from the garage floor, which no lamp under the ceiling provides. */
+const BOUNCE = 0x34363a;
 
 /** Render layers: 0 world, 1 ceiling-only (hidden from top/orbit views), 2 backup guides, 3 learn overlays. */
 export const LAYER_CEILING = 1;
@@ -63,8 +66,60 @@ function markingGeometry(m: Marking): THREE.BufferGeometry[] {
     g.rotateY(heading);
     const mid = (s0 + s1) / 2;
     g.translate(m.a.x + (dx / len) * mid, Y_MARK, m.a.z + (dz / len) * mid);
+    worldUV(g, 'y');
     return g;
   });
+}
+
+/** Wheeled bin or dumpster: ribbed body, dark overhanging lid and wheels, all inside its collision box. */
+function binGeometry(w: number, h: number, l: number) {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, x: number, y: number, z: number, shade: number) => {
+    g.translate(x, y, z);
+    const n = g.getAttribute('position').count;
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3).fill(shade), 3));
+    parts.push(g);
+  };
+  const top = h - 0.08;
+  add(new THREE.BoxGeometry(w - 0.1, top - 0.14, l - 0.1), 0, (top + 0.14) / 2, 0, 0.9);
+  add(new THREE.BoxGeometry(w - 0.02, 0.06, l - 0.02), 0, top - 0.06, 0, 1); // rim
+  add(new THREE.BoxGeometry(w, 0.08, l), 0, h - 0.04, 0, 0.35); // lid
+  const ribs = Math.max(2, Math.round(l / 0.35));
+  for (let i = 0; i < ribs; i++) add(new THREE.BoxGeometry(w - 0.04, top - 0.3, 0.05), 0, top / 2 + 0.05, (l - 0.2) * (i / (ribs - 1) - 0.5), 1);
+  for (const x of [-1, 1]) for (const z of [-1, 1]) add(new THREE.CylinderGeometry(0.08, 0.08, 0.05, 12).rotateZ(Math.PI / 2), x * (w / 2 - 0.12), 0.08, z * (l / 2 - 0.14), 0.1);
+  const merged = mergeGeometries(parts)!;
+  parts.forEach((g) => g.dispose());
+  return merged;
+}
+
+/** Texture coordinates in meters, seen along one axis or (null) along each face's own normal. */
+function worldUV(g: THREE.BufferGeometry, along: 'y' | null = null) {
+  const p = g.getAttribute('position');
+  const n = g.getAttribute('normal');
+  const uv = g.getAttribute('uv') as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    if (along === 'y' || Math.abs(n.getY(i)) > 0.7) uv.setXY(i, p.getX(i), -p.getZ(i));
+    else uv.setXY(i, Math.abs(n.getX(i)) > 0.7 ? p.getZ(i) : p.getX(i), p.getY(i));
+  }
+  return g;
+}
+
+/**
+ * Hide the repeat of a small photo tile over a whole street: mix in a second,
+ * larger and turned copy, and let the big stain map (aoMap) darken the paint
+ * itself rather than only the ambient light.
+ */
+function breakTiling(mat: THREE.MeshStandardMaterial) {
+  mat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <map_fragment>',
+      /* glsl */ `
+      vec4 nearTile = texture2D(map, vMapUv);
+      vec4 farTile = texture2D(map, mat2(0.31, 0.21, -0.21, 0.31) * vMapUv);
+      diffuseColor *= mix(nearTile, farTile, 0.45);
+      diffuseColor.rgb *= mix(0.62, 1.06, texture2D(aoMap, vAoMapUv).r);`,
+    );
+  };
 }
 
 function polyShape(poly: { x: number; z: number }[]) {
@@ -100,19 +155,20 @@ export function buildEnvironment(b: BuiltScenario): Environment {
   patchTex.needsUpdate = true;
   patchTex.repeat.set(gw / 36, gl / 36);
   track(patchTex);
-  const ground = new THREE.Mesh(
-    track(new THREE.PlaneGeometry(gw, gl)),
-    track(
-      new THREE.MeshStandardMaterial({
-        map: groundTex,
-        roughnessMap: roughTex,
-        aoMap: patchTex,
-        aoMapIntensity: 1,
-        roughness: garage ? 0.82 : 1,
-        metalness: 0,
-      }),
-    ),
+  const groundMat = track(
+    new THREE.MeshStandardMaterial({
+      map: groundTex,
+      roughnessMap: roughTex,
+      aoMap: patchTex,
+      aoMapIntensity: 1,
+      roughness: garage ? 0.82 : 1,
+      metalness: 0,
+    }),
   );
+  breakTiling(groundMat);
+  if (L.ground.surface === 'concrete') applySurface(groundMat, 'floor', [gw / 5, gl / 5], track, { bump: 0.6 });
+  else applySurface(groundMat, 'asphalt', [gw / 3, gl / 3], track, { bump: 0.8 });
+  const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(gw, gl)), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set((L.ground.minX + L.ground.maxX) / 2, 0, (L.ground.minZ + L.ground.maxZ) / 2);
   ground.receiveShadow = true;
@@ -129,7 +185,7 @@ export function buildEnvironment(b: BuiltScenario): Environment {
   for (const [color, geos] of byColor) {
     const merged = track(mergeGeometries(geos)!);
     geos.forEach((g) => g.dispose());
-    const mesh = new THREE.Mesh(merged, track(new THREE.MeshStandardMaterial({ color: markColor[color as keyof typeof markColor], roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 })));
+    const mesh = new THREE.Mesh(merged, track(new THREE.MeshStandardMaterial({ color: markColor[color as keyof typeof markColor], roughness: 0.7, map: wornPaintTexture(), polygonOffset: true, polygonOffsetFactor: -2 })));
     mesh.receiveShadow = true;
     group.add(mesh);
   }
@@ -143,7 +199,10 @@ export function buildEnvironment(b: BuiltScenario): Environment {
     topTex.repeat.set(0.5, 0.5);
     track(topTex);
     const top = track(new THREE.MeshStandardMaterial({ map: topTex, roughness: 0.9 }));
+    if (c.surface === 'grass') applySurface(top, 'grass', [1 / 2.4, 1 / 2.4], track);
+    else applySurface(top, 'sidewalk', [1 / 2.4, 1 / 2.4], track);
     const side = track(new THREE.MeshStandardMaterial({ color: 0xbdbab2, roughness: 0.85 }));
+    applySurface(side, 'concrete', [0.5, 0.5], track);
     const mesh = new THREE.Mesh(geo, [top, side]);
     mesh.receiveShadow = true;
     mesh.castShadow = true;
@@ -174,6 +233,7 @@ export function buildEnvironment(b: BuiltScenario): Environment {
     const geo = track(new THREE.BoxGeometry(0.6, h, 0.6));
     geo.translate(0, h / 2, 0);
     const mat = track(new THREE.MeshStandardMaterial({ map: pillarTexture(), roughness: 0.85 }));
+    applySurface(mat, 'concrete', [0.3, 1], track, { keepMap: true, bump: 1.5 });
     const inst = new THREE.InstancedMesh(geo, mat, pillars.length);
     const m4 = new THREE.Matrix4();
     pillars.forEach((p, i) => {
@@ -187,13 +247,16 @@ export function buildEnvironment(b: BuiltScenario): Environment {
 
   // Walls, bins, bollards, meters, lamps.
   const wallMat = track(new THREE.MeshStandardMaterial({ map: garage ? concreteTexture() : brickTexture(), roughness: 0.92 }));
+  wallMat.map!.repeat.set(1 / 2.7, 1 / 2.7);
+  if (garage) applySurface(wallMat, 'concrete', [1 / 2.7, 1 / 2.7], track, { bump: 1.5 });
+  else applySurface(wallMat, 'brick', [1 / 1.5, 1 / 1.5], track);
   for (const o of L.obstacles) {
     if (o.decor) continue; // drawn with the street props
     if (o.id === 'wall-end' && L.traffic && o.shape.type === 'box') {
       group.add(buildRampWall(o, L.traffic.lanes[0].path[0].x, wallMat, track));
     } else if (o.kind === 'wall' && o.shape.type === 'box') {
       const s = o.shape;
-      const geo = track(new THREE.BoxGeometry(s.w, o.height, s.l));
+      const geo = track(worldUV(new THREE.BoxGeometry(s.w, o.height, s.l)));
       const mesh = new THREE.Mesh(geo, wallMat);
       mesh.position.set(s.cx, o.height / 2, s.cz);
       mesh.rotation.y = s.heading;
@@ -201,8 +264,8 @@ export function buildEnvironment(b: BuiltScenario): Environment {
       group.add(mesh);
     } else if (o.kind === 'bin' && o.shape.type === 'box') {
       const s = o.shape;
-      const mesh = new THREE.Mesh(track(new THREE.BoxGeometry(s.w, o.height, s.l)), track(new THREE.MeshStandardMaterial({ color: o.color ?? 0x334455, roughness: 0.6, metalness: 0.2 })));
-      mesh.position.set(s.cx, o.height / 2, s.cz);
+      const mesh = new THREE.Mesh(track(binGeometry(s.w, o.height, s.l)), track(new THREE.MeshStandardMaterial({ color: o.color ?? 0x334455, vertexColors: true, roughness: 0.6, metalness: 0.2 })));
+      mesh.position.set(s.cx, 0, s.cz);
       mesh.rotation.y = s.heading;
       mesh.castShadow = true;
       group.add(mesh);
@@ -215,14 +278,16 @@ export function buildEnvironment(b: BuiltScenario): Environment {
   if (L.ceiling) {
     const cw = L.bounds.maxX - L.bounds.minX + 2;
     const cl = L.ground.maxZ - L.ground.minZ;
-    const ceil = new THREE.Mesh(track(new THREE.PlaneGeometry(cw, cl)), track(new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0x8a8a88, roughness: 1, side: THREE.FrontSide })));
+    const ceilMat = track(new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0xa8a8a4, emissive: BOUNCE, roughness: 1, side: THREE.FrontSide }));
+    applySurface(ceilMat, 'concrete', [cw / 2.7, cl / 2.7], track, { bump: 1.5 });
+    const ceil = new THREE.Mesh(track(new THREE.PlaneGeometry(cw, cl)), ceilMat);
     ceil.rotation.x = Math.PI / 2; // normal points down
     ceil.position.set((L.bounds.minX + L.bounds.maxX) / 2, L.ceiling, (L.ground.minZ + L.ground.maxZ) / 2);
     ceil.layers.set(LAYER_CEILING);
     ceil.receiveShadow = true;
     group.add(ceil);
     // Exposed beams over the pillar lines.
-    const beamMat = track(new THREE.MeshStandardMaterial({ color: 0x8f8f8c, roughness: 1 }));
+    const beamMat = track(new THREE.MeshStandardMaterial({ color: 0x8f8f8c, emissive: BOUNCE, roughness: 1 }));
     for (const o of pillars.filter((p, i) => i % 2 === 0)) {
       if (o.shape.type !== 'box') continue;
       const beam = new THREE.Mesh(track(new THREE.BoxGeometry(cw, 0.3, 0.4)), beamMat);
@@ -235,7 +300,7 @@ export function buildEnvironment(b: BuiltScenario): Environment {
   // Decor.
   const fixtureMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xe8f0ff, emissiveIntensity: 1.6 }));
   const lampHeadMat = track(new THREE.MeshStandardMaterial({ color: 0x222222, emissive: 0xffd9a0, emissiveIntensity: { day: 0.35, overcast: 0.9, dusk: 2.4, garage: 1.6 }[L.lighting] }));
-  const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x5a4030, roughness: 1 }));
+  const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x8a7a68, roughness: 1 }));
   const leafMat = track(new THREE.MeshStandardMaterial({ color: 0x3f6f35, roughness: 0.95 }));
   const lights: THREE.Light[] = [];
   const buildings = L.decor.filter((d): d is Extract<Decor, { type: 'building' }> => d.type === 'building');
@@ -424,8 +489,8 @@ function buildRampWall(o: ObstacleDef, laneX: number, wallMat: THREE.Material, t
   const H = o.height;
   const portalH = Math.min(H - 0.12, 2.28);
   const piece = (a: number, b: number, y0: number, y1: number) => {
-    const m = new THREE.Mesh(track(new THREE.BoxGeometry(b - a, y1 - y0, s.l)), wallMat);
-    m.position.set((a + b) / 2, (y0 + y1) / 2, s.cz);
+    const m = new THREE.Mesh(track(worldUV(new THREE.BoxGeometry(b - a, y1 - y0, s.l).translate((a + b) / 2, (y0 + y1) / 2, 0))), wallMat);
+    m.position.z = s.cz;
     m.castShadow = m.receiveShadow = true;
     g.add(m);
   };
@@ -546,54 +611,94 @@ function buildBuildings(list: Extract<Decor, { type: 'building' }>[], track: Tra
   };
   for (const [color, f] of facades) {
     // Shop windows lit from inside (stronger on overcast days and at dusk).
-    add(f.store, new THREE.MeshStandardMaterial({ map: storefrontTexture(color), emissiveMap: storefrontGlowTexture(), emissive: 0xffffff, emissiveIntensity: windowGlow, roughness: 0.55, metalness: 0.1 }));
-    add(f.upper, new THREE.MeshStandardMaterial({ map: facadeTexture(color), roughness: 0.85 }));
+    add(f.store, new THREE.MeshStandardMaterial({ ...storefrontMaps(color), roughness: 1, metalness: 1, emissive: 0xffffff, emissiveIntensity: windowGlow }));
+    add(f.upper, new THREE.MeshStandardMaterial({ ...facadeMaps(color), roughness: 1, metalness: 1, emissive: 0xffffff, emissiveIntensity: windowGlow > 1 ? 0.8 : 0.12 }));
   }
-  add(trim, new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0xe4e0d6, roughness: 0.9 }));
+  const trimMat = new THREE.MeshStandardMaterial({ map: concreteTexture(), color: 0xe4e0d6, roughness: 0.9 });
+  applySurface(trimMat, 'concrete', [1.5, 1.5], track);
+  add(trim, trimMat);
   add(roof, new THREE.MeshStandardMaterial({ map: roofTexture(), roughness: 1 }));
   return g;
 }
 
 // ---------------------------------------------------------------------------
-// Trees: instanced trunk + multi-lobe canopy with vertex-color variation
+// Trees: instanced trunk with limbs + a crown of leaf cards
 // ---------------------------------------------------------------------------
 
-function buildTrees(list: Extract<Decor, { type: 'tree' }>[], trunkMat: THREE.Material, track: Track): THREE.Group {
+function buildTrees(list: Extract<Decor, { type: 'tree' }>[], trunkMat: THREE.MeshStandardMaterial, track: Track): THREE.Group {
   const g = new THREE.Group();
   g.name = 'trees';
-  const trunk = track(new THREE.CylinderGeometry(0.1, 0.17, 2.6, 8));
-  trunk.translate(0, 1.3, 0);
-  const lobes: THREE.BufferGeometry[] = [];
-  const spec: [number, number, number, number][] = [
-    [0, 3.3, 0, 1.35],
+  applySurface(trunkMat, 'bark', [1, 2.5], track);
+  const limb = (r0: number, r1: number, from: THREE.Vector3, to: THREE.Vector3) => {
+    const d = to.clone().sub(from);
+    const c = new THREE.CylinderGeometry(r1, r0, d.length(), 8, 1, true);
+    c.translate(0, d.length() / 2, 0);
+    c.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize()));
+    return c.translate(from.x, from.y, from.z);
+  };
+  const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const wood = [
+    limb(0.16, 0.1, V(0, 0, 0), V(0.03, 2.3, 0)),
+    limb(0.09, 0.03, V(0.03, 2.2, 0), V(0.05, 4.1, 0.05)),
+    limb(0.07, 0.025, V(0.03, 2.0, 0), V(0.85, 3.1, 0.4)),
+    limb(0.07, 0.025, V(0.03, 2.1, 0), V(-0.8, 3.2, -0.3)),
+    limb(0.06, 0.02, V(0.03, 2.2, 0), V(0.15, 3.1, -0.9)),
+    limb(0.06, 0.02, V(0.03, 2.1, 0), V(-0.2, 3.3, 0.85)),
+  ];
+  const trunk = track(mergeGeometries(wood)!);
+  wood.forEach((w) => w.dispose());
+  // Crown lobes: center + radius.
+  const lobes: [number, number, number, number][] = [
+    [0, 3.3, 0, 1.3],
     [0.75, 3.0, 0.35, 0.95],
     [-0.7, 3.1, -0.25, 1.0],
     [0.15, 3.0, -0.8, 0.9],
     [-0.2, 3.25, 0.75, 0.9],
-    [0.05, 4.15, 0.05, 0.95],
+    [0.05, 4.1, 0.05, 0.95],
   ];
-  spec.forEach(([x, y, z, r], k) => {
-    const s = new THREE.IcosahedronGeometry(r, 2);
-    const pos = s.getAttribute('position') as THREE.BufferAttribute;
-    const col = new Float32Array(pos.count * 3);
-    const base = new THREE.Color(k === 5 ? 0x4d7f3d : 0x3a6a31);
-    for (let i = 0; i < pos.count; i++) {
-      // Lumpy silhouette + darker underside.
-      const v = new THREE.Vector3().fromBufferAttribute(pos, i);
-      const n = 1 + 0.12 * Math.sin(v.x * 5.1 + k) * Math.sin(v.y * 4.3) * Math.sin(v.z * 4.7 + k);
-      pos.setXYZ(i, v.x * n, v.y * n * 0.9, v.z * n);
-      const shade = 0.72 + 0.28 * ((v.y / r + 1) / 2);
-      base.clone().multiplyScalar(shade * (0.9 + hash(i + k * 31) * 0.2)).toArray(col, i * 3);
+  const CARDS = 34; // per lobe
+  const pos: number[] = [];
+  const nrm: number[] = [];
+  const uvs: number[] = [];
+  const col: number[] = [];
+  const mid = V(0, 3.2, 0);
+  let seed = 1;
+  const rnd = () => hash(seed++);
+  for (const [cx, cy, cz, rad] of lobes)
+    for (let k = 0; k < CARDS; k++) {
+      const y = 1 - (2 * (k + 0.5)) / CARDS;
+      const a = k * 2.39996 + rnd();
+      const out = V(Math.cos(a) * Math.sqrt(1 - y * y), y, Math.sin(a) * Math.sqrt(1 - y * y));
+      const c = V(cx, cy, cz).addScaledVector(out, rad * (0.55 + rnd() * 0.32));
+      // Face outward, tipped at random so no two sprays lie in one plane.
+      const face = out.clone().add(V(rnd() - 0.5, rnd() - 0.3, rnd() - 0.5).multiplyScalar(1.3)).normalize();
+      const u = V(0, 1, 0).cross(face).normalize().applyAxisAngle(face, rnd() * 6.28);
+      const v = face.clone().cross(u);
+      const half = 0.42 + rnd() * 0.2;
+      // Lit as one round crown, not as separate cards; deeper and lower leaves get less sky.
+      const n = c.clone().sub(mid).normalize().add(V(0, 0.35, 0)).normalize();
+      const depth = Math.min(1, c.distanceTo(mid) / 1.5);
+      const shade = (0.45 + 0.55 * depth) * (0.72 + 0.28 * Math.max(0, Math.min(1, (c.y - 2.2) / 2.2))) * (0.88 + rnd() * 0.24);
+      const P = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ];
+      for (const i of [0, 1, 2, 0, 2, 3]) {
+        const q = c.clone().addScaledVector(u, P[i][0] * half).addScaledVector(v, P[i][1] * half);
+        pos.push(q.x, q.y, q.z);
+        nrm.push(n.x, n.y, n.z);
+        uvs.push((P[i][0] + 1) / 2, (P[i][1] + 1) / 2);
+        col.push(shade, shade, shade);
+      }
     }
-    s.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    s.deleteAttribute('uv');
-    s.translate(x, y, z);
-    s.computeVertexNormals();
-    lobes.push(s);
-  });
-  const canopy = track(mergeGeometries(lobes)!);
-  lobes.forEach((l) => l.dispose());
-  const leafMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 }));
+  const canopy = track(new THREE.BufferGeometry());
+  canopy.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  canopy.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  canopy.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  canopy.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const leafMat = track(foliageMaterial());
   const trunks = new THREE.InstancedMesh(trunk, trunkMat, list.length);
   const crowns = new THREE.InstancedMesh(canopy, leafMat, list.length);
   const m4 = new THREE.Matrix4();

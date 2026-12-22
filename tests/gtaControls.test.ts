@@ -163,6 +163,27 @@ describe('keyboard: hold to move, release to stop', () => {
     expect(sim.state.steerWheel).toBeCloseTo(-maxWheelAngle(sim.spec), 3);
   });
 
+  it('Easy steering reaches the same lock sooner, unwinds quicker and keeps a tap small', () => {
+    const time = (mode: 'easy' | 'real') => {
+      const { sim, input, run } = rig();
+      input.steering = mode;
+      const lock = maxWheelAngle(sim.spec);
+      run(['KeyA'], 0.1);
+      const tap = sim.state.steerWheel;
+      run([], 0.1);
+      const toLock = run(['KeyA'], 5, () => sim.state.steerWheel >= lock - 1e-6);
+      run(['KeyA'], 0.5);
+      expect(sim.state.steerWheel).toBeCloseTo(lock, 6); // same full lock in both
+      const back = run(['KeyD'], 5, () => sim.state.steerWheel <= 0);
+      return { tap, toLock, back };
+    };
+    const easy = time('easy');
+    const real = time('real');
+    expect(easy.tap).toBeLessThan((20 * Math.PI) / 180);
+    expect(easy.toLock).toBeLessThan(real.toLock * 0.75);
+    expect(easy.back).toBeLessThan(easy.toLock);
+  });
+
   it('Space is an instant stop and never flips the gear; W/S leave P and N directly', () => {
     const { sim, run } = rig();
     run(['KeyW'], 1.5);

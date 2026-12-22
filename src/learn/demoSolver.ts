@@ -668,6 +668,22 @@ export function solveDemo(world: PlannerWorld, start?: Pose, opts: Partial<Plann
   return { found: true, ...tl, expansions: res.expansions, ms: res.ms };
 }
 
+/** Tried in turn when the default search finds nothing: closer to the obstacles, then in finer steps too. */
+const TIGHT_FIT: Partial<PlannerOptions>[] = [
+  { bodyMargin: 0.05, curbMargin: 0.03, timeBudgetMs: 10000 },
+  { bodyMargin: 0.05, curbMargin: 0.03, step: 0.25, xyRes: 0.08, headingBins: 180, timeBudgetMs: 15000 },
+];
+
+/** solveDemo with retries for tight spaces. */
+export function solveDemoAnyFit(world: PlannerWorld): DemoPlan {
+  let plan = solveDemo(world);
+  for (const opts of TIGHT_FIT) {
+    if (plan.found) break;
+    plan = solveDemo(world, undefined, opts);
+  }
+  return plan;
+}
+
 /** Frame at time t (linear interpolation). */
 export function sampleDemo(plan: DemoPlan, t: number): DemoFrame | null {
   const f = plan.frames;

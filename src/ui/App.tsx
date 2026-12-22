@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Engine, type HudState } from '../game/engine';
-import { SCENARIOS, getScenario } from '../levels/scenarios';
+import { SCENARIOS, carFits, getScenario } from '../levels/scenarios';
 import { VEHICLE_LIST, turningCircle, type VehicleId } from '../levels/vehicles';
 import { CAMERA_LABELS, VIEW_LABELS } from '../render/cameraRig';
 import { Cluster, InsetFrames, PdcDisplay, Toast } from './widgets';
 import { DualSticks } from './DualSticks';
+import { HeadCam } from './HeadCam';
 import { MobileMenu, MobileStatus, MobileTopBar } from './MobileHud';
 import { ChallengePanel, Help, LearnPanel } from './panels';
 import { ResultCard } from './ResultCard';
@@ -119,6 +120,9 @@ function Hud({ engine }: { engine: Engine }) {
       /* ignore */
     }
   };
+  // Reading Help or the menu shouldn't cost time, or leave the car rolling out of sight.
+  const covered = help || (menu && mobile);
+  useEffect(() => engine.setPaused(covered), [engine, covered]);
   const def = getScenario(hud.scenarioId);
   const nextDef = SCENARIOS.find((s) => s.index === def.index + 1);
 
@@ -145,12 +149,13 @@ function Hud({ engine }: { engine: Engine }) {
         <>
           {hud.mode === 'learn' ? <LearnPanel engine={engine} hud={hud} compact={false} /> : <ChallengePanel hud={hud} compact={false} />}
           <div className="bottom-hud">
-            <Cluster hud={hud} onShift={(g) => engine.shift(g)} />
+            <Cluster hud={hud} onShift={(g) => engine.shift(g)} onSteering={() => engine.onAction({ type: 'steering' })} />
             <PdcDisplay pdc={hud.pdc} />
           </div>
         </>
       )}
       {sticks && <DualSticks engine={engine} gear={hud.gear} holding={hud.holding} />}
+      <HeadCam engine={engine} status={hud.head} />
       {menu && mobile && <MobileMenu engine={engine} hud={hud} onClose={() => setMenu(false)} onHelp={() => setHelp(true)} />}
       {hud.result && (
         <ResultCard
@@ -169,6 +174,12 @@ function Hud({ engine }: { engine: Engine }) {
 
 function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud: HudState; onHelp: () => void; sticks: boolean; onSticks: () => void }) {
   const learn = hud.mode === 'learn';
+  const def = getScenario(hud.scenarioId);
+  // Dropdowns let go of the keyboard after a choice, so the driving keys work at once.
+  const pick = (load: (id: string) => void) => (e: React.ChangeEvent<HTMLSelectElement>) => {
+    e.target.blur();
+    load(e.target.value);
+  };
   return (
     <header className="topbar glass">
       <div className="brand">
@@ -184,7 +195,7 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
         </button>
       </div>
       <div className="selects">
-        <select value={hud.scenarioId} onChange={(e) => engine.load(hud.mode, e.target.value, hud.vehicleId)} aria-label="Scenario">
+        <select value={hud.scenarioId} onChange={pick((id) => engine.load(hud.mode, id, hud.vehicleId))} aria-label="Scenario">
           {SCENARIOS.map((s) => (
             <option key={s.id} value={s.id}>
               {s.index}. {s.name}
@@ -193,10 +204,10 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
           ))}
         </select>
         {learn && (
-          <select value={hud.vehicleId} onChange={(e) => engine.load('learn', hud.scenarioId, e.target.value as VehicleId)} aria-label="Vehicle">
+          <select value={hud.vehicleId} onChange={pick((id) => engine.load('learn', hud.scenarioId, id as VehicleId))} aria-label="Vehicle">
             {VEHICLE_LIST.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name} · {v.length.toFixed(2)} m · ⌀{turningCircle(v).toFixed(1)} m
+              <option key={v.id} value={v.id} disabled={!carFits(def, v.id)}>
+                {v.name} · {v.length.toFixed(2)} m · {carFits(def, v.id) ? `⌀${turningCircle(v).toFixed(1)} m` : "doesn't fit here"}
               </option>
             ))}
           </select>
@@ -211,6 +222,18 @@ function TopBar({ engine, hud, onHelp, sticks, onSticks }: { engine: Engine; hud
             View: {VIEW_LABELS[hud.viewWidth]}
           </button>
         )}
+        {hud.camera === 'cockpit' && (
+          <button className={`pill ${hud.seeThrough ? 'on' : ''}`} onClick={() => engine.onAction({ type: 'seeThrough' })} title="See the cars and curb beside you through the doors and dash (G)" aria-pressed={hud.seeThrough}>
+            See-through
+          </button>
+        )}
+        <button
+          className={`pill ${hud.head === 'off' || hud.head === 'denied' || hud.head === 'error' ? '' : 'on'}`}
+          onClick={() => engine.onAction({ type: 'head' })}
+          title="Head tracking with your webcam: turn your head to look around in the driver's view (F)"
+        >
+          Head track
+        </button>
         {learn && (
           <button className={`pill ${hud.overlays ? 'on' : ''}`} onClick={() => engine.setOverlays(!hud.overlays)} title="Learn overlays (H)">
             Guides

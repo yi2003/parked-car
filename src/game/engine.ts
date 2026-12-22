@@ -6,13 +6,15 @@
 import { FIXED_DT, GEARS, localToWorld, type Gear } from '../physics/ackermann';
 import { vehicleFootprint, type Vec2 } from '../physics/collision';
 import { beepPeriod, PDC_RANGE } from '../physics/sensors';
-import { buildScenario, getScenario, type BuiltScenario, type ScenarioDef } from '../levels/scenarios';
+import { buildScenario, carFits, getScenario, type BuiltScenario, type ScenarioDef } from '../levels/scenarios';
 import { bodyCenterOffset, steeringRatio, VEHICLES, type VehicleId } from '../levels/vehicles';
 import { SceneManager } from '../render/sceneManager';
+import { HeadTracker, type HeadStatus } from './headTracker';
 import { CAMERA_MODES, VIEW_LABELS, VIEW_WIDTHS, type CameraMode, type InsetRect, type ViewWidth } from '../render/cameraRig';
 import { Sfx } from '../audio/sfx';
 import { Simulation, type RepairItem } from './simulation';
-import { InputManager, type Action } from './input';
+import { StepSmoother } from './smoothing';
+import { InputManager, type Action, type SteeringMode } from './input';
 import { gradePark, measurePark, type GradeResult } from './grading';
 import { Store } from './store';
 import { sampleDemo, type DemoPlan } from '../learn/demoSolver';
@@ -69,8 +71,13 @@ export interface HudState {
   time: number;
   shifts: number;
   camera: CameraMode;
+  /** Webcam head tracking for the driver's view. */
+  head: HeadStatus;
   /** Driver-view field of view. */
   viewWidth: ViewWidth;
+  /** Doors, pillars and dash fade in the driver view (persisted). */
+  seeThrough: boolean;
+  steering: SteeringMode;
   overlays: boolean;
   muted: boolean;
   backup: boolean;
@@ -102,6 +109,8 @@ const EXPORT_END_HOLD = 1.8;
 const BEST_KEY = 'parking-sim:best:v1';
 const TRAFFIC_KEY = 'parking-sim:traffic';
 const VIEW_KEY = 'parking-sim:view-width';
+const GLASS_KEY = 'parking-sim:see-through';
+const STEERING_KEY = 'parking-sim:steering';
 
 function loadViewWidth(): ViewWidth {
   try {
@@ -109,6 +118,22 @@ function loadViewWidth(): ViewWidth {
     return v && VIEW_WIDTHS.includes(v) ? v : 'wide';
   } catch {
     return 'wide';
+  }
+}
+
+function loadSeeThrough() {
+  try {
+    return localStorage.getItem(GLASS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+function loadSteering(): SteeringMode {
+  try {
+    return localStorage.getItem(STEERING_KEY) === 'real' ? 'real' : 'easy';
+  } catch {
+    return 'easy';
   }
 }
 
@@ -142,6 +167,7 @@ export class Engine {
   readonly store: Store<HudState>;
   readonly scene: SceneManager;
   readonly sfx = new Sfx();
+  readonly head = new HeadTracker();
   readonly input: InputManager;
   private sim!: Simulation;
   private built!: BuiltScenario;
@@ -158,6 +184,9 @@ export class Engine {
   private demoT = 0;
   private demoReq = 0;
   private finished = false;
+  /** Help or the menu is covering the view: the car, traffic, clock and demo stand still. */
+  private paused = false;
+  private smoother = new StepSmoother();
   private fpsAcc = { n: 0, t: 0, fps: 60 };
   private recorder: ReplayRecorder | null = null;
   private lastReplay: Replay | null = null;
@@ -172,17 +201,20 @@ export class Engine {
   constructor(canvas: HTMLCanvasElement) {
     this.scene = new SceneManager(canvas);
     this.scene.onVehicleSource = (src) => this.store?.set({ vehicleSource: src });
-    this.input = new InputManager((a) => this.onAction(a), () => this.vehicleSpec);
+    this.input = new InputManager((a) => !this.paused && this.onAction(a), () => this.vehicleSpec);
     this.store = new Store<HudState>({
       mode: 'learn', scenarioId: 'suburban-parallel', vehicleId: 'sedan', vehicleSource: 'procedural',
       speedKmh: 0, gear: 'D', steerDeg: 0, roadDeg: 0, holding: false, pdc: new Array(8).fill(Infinity), bill: 0, repairs: [], time: 0, shifts: 0,
-      camera: 'top', viewWidth: loadViewWidth(), overlays: true, muted: false, backup: false, toast: null, guide: null,
+      camera: 'top', head: 'off', viewWidth: loadViewWidth(), seeThrough: loadSeeThrough(), steering: loadSteering(), overlays: true, muted: false, backup: false, toast: null, guide: null,
       demo: { status: 'idle', t: 0, duration: 0, speed: 1, label: '', shifts: 0 },
       traffic: null, trafficOn: loadTrafficOn(), result: null, diagnostic: null, insets: [], best: loadBest(), fps: 60,
       replay: null, lastReplay: null, rec: null,
       video: { aspect: 'landscape', overlay: true, unsupported: typeof window === 'undefined' ? null : videoUnsupportedReason() },
     });
     this.scene.cameras.setViewWidth(this.store.get().viewWidth);
+    this.scene.cameras.seeThrough = this.store.get().seeThrough;
+    this.input.steering = this.store.get().steering;
+    this.head.onChange = () => this.store.set({ head: this.head.status });
   }
 
   start() {
@@ -205,6 +237,7 @@ export class Engine {
     this.exporter?.cancel();
     this.exporter = null;
     this.exitReplay(false);
+    this.head.stop();
     this.scene.dispose();
     this.sfx.dispose();
   }
@@ -224,7 +257,9 @@ export class Engine {
 
   load(mode: Mode, scenarioId: string, vehicleId?: VehicleId) {
     const def = getScenario(scenarioId);
-    const vid: VehicleId = mode === 'challenge' ? def.vehicle : vehicleId ?? this.store.get().vehicleId;
+    const wanted: VehicleId = mode === 'challenge' ? def.vehicle : vehicleId ?? this.store.get().vehicleId;
+    const vid = carFits(def, wanted) ? wanted : def.vehicle;
+    if (vid !== wanted) this.toast(`The ${VEHICLES[wanted].name} doesn't fit this space — switched to the ${VEHICLES[vid].name}`, 'info', 4);
     // Close the running attempt (it becomes the replay) and any capture tied to it.
     if (this.exportKind === 'live') void this.stopCapture();
     else if (this.exportKind === 'replay') this.cancelExport(false);
@@ -245,9 +280,13 @@ export class Engine {
     this.finished = false;
     this.backupManual = null;
     this.acc = 0;
+    this.smoother.clear();
     this.recorder = new ReplayRecorder({ scenarioId, vehicleId: vid, mode, trafficOn: st.trafficOn });
     const demoKeep = sameLevel && st.vehicleId === vid && this.demoPlan?.found;
-    if (!demoKeep) this.demoPlan = null;
+    if (!demoKeep) {
+      this.demoPlan = null;
+      this.demoReq++; // a plan still being solved for the last level must not land on this one
+    }
     this.store.set({
       mode, scenarioId, vehicleId: vid, camera, result: null, diagnostic: null, repairs: [], bill: 0, shifts: 0, time: 0,
       replay: null, lastReplay: this.replaySummary(),
@@ -271,6 +310,7 @@ export class Engine {
     const st = this.store.get();
     if (st.result && a.type !== 'mute') {
       if (a.type === 'reset') this.reset();
+      if (a.type === 'close') this.dismissResult();
       return;
     }
     if (this.player && (a.type === 'drive' || a.type === 'shift' || a.type === 'shiftStep' || a.type === 'demo')) return;
@@ -304,8 +344,17 @@ export class Engine {
       case 'traffic':
         this.setTraffic(!st.trafficOn);
         break;
+      case 'head':
+        this.toggleHeadTracking();
+        break;
       case 'view':
         this.setViewWidth(VIEW_WIDTHS[(VIEW_WIDTHS.indexOf(st.viewWidth) + 1) % VIEW_WIDTHS.length]);
+        break;
+      case 'seeThrough':
+        this.setSeeThrough(!st.seeThrough);
+        break;
+      case 'steering':
+        this.setSteering(st.steering === 'easy' ? 'real' : 'easy');
         break;
       case 'demo':
         if (st.mode === 'learn') this.toggleDemo();
@@ -323,6 +372,12 @@ export class Engine {
     if (r.ok && gear !== 'R' && this.backupManual === true) this.backupManual = null;
   }
 
+  /** Stand still while Help or the menu covers the view. */
+  setPaused(on: boolean) {
+    this.paused = on;
+    if (on) this.input.releaseKeys();
+  }
+
   /** The UI switched between the desktop HUD and the mobile (dual-stick) HUD. */
   setCompactUi(compact: boolean, sticks: boolean) {
     this.scene.cameras.compact = compact;
@@ -332,6 +387,22 @@ export class Engine {
   setCamera(c: CameraMode) {
     this.scene.setCamera(c);
     this.store.set({ camera: c });
+  }
+
+  /** Webcam head tracking on / off. Switching it on also switches to the driver's view. */
+  toggleHeadTracking() {
+    if (this.head.status !== 'off' && this.head.status !== 'denied' && this.head.status !== 'error') {
+      this.head.stop();
+      this.toast('Head tracking off', 'info', 1.2);
+      return;
+    }
+    if (this.store.get().camera !== 'cockpit') this.setCamera('cockpit');
+    this.toast('Head tracking: look straight at the screen…', 'info', 2);
+    void this.head.start().then(() => {
+      const st = this.head.status;
+      if (st === 'denied') this.toast('Camera access was blocked — allow it in the browser to use head tracking', 'warn', 4);
+      else if (st === 'error') this.toast('Head tracking could not start on this device', 'warn', 3);
+    });
   }
 
   /** Driver-view width (Normal / Wide / Ultra-wide), remembered on this device. */
@@ -344,6 +415,30 @@ export class Engine {
     this.scene.cameras.setViewWidth(w);
     this.store.set({ viewWidth: w });
     this.toast(`Driver view: ${VIEW_LABELS[w]}`, 'info', 1.2);
+  }
+
+  /** See-through doors, pillars and dash in the driver view, remembered on this device. */
+  setSeeThrough(on: boolean) {
+    try {
+      localStorage.setItem(GLASS_KEY, on ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+    this.scene.cameras.seeThrough = on;
+    this.store.set({ seeThrough: on });
+    this.toast(on ? 'See-through car on' : 'See-through car off', 'info', 1.2);
+  }
+
+  /** Easy (quicker hands) or Real steering, remembered on this device. */
+  setSteering(mode: SteeringMode) {
+    try {
+      localStorage.setItem(STEERING_KEY, mode);
+    } catch {
+      /* ignore */
+    }
+    this.input.steering = mode;
+    this.store.set({ steering: mode });
+    this.toast(mode === 'easy' ? 'Easy steering: quicker wheel' : 'Real steering: real-life wheel speed', 'info', 1.6);
   }
 
   setOverlays(on: boolean) {
@@ -389,7 +484,7 @@ export class Engine {
     const spec = this.built.spec;
     const m = measurePark(spec, this.sim.state, this.sim.delta, this.built.layout.target);
     const st = this.store.get();
-    if (!m.inside && st.mode === 'challenge') {
+    if (!m.inside) {
       this.toast('Not inside the target space yet — keep going', 'warn');
       return;
     }
@@ -421,7 +516,9 @@ export class Engine {
     this.store.set({ result: { ...g, practice, snapshot }, lastReplay: this.replaySummary() });
   }
 
+  /** Put the result card away and let the player drive on (P shows a fresh result). */
   dismissResult() {
+    this.finished = false;
     this.store.set({ result: null });
   }
 
@@ -760,6 +857,7 @@ export class Engine {
     const dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
     if (!this.sim) return;
+    this.input.pollGamepad(); // may reset or finish the attempt, so before reading any state
     const st = this.store.get();
     const player = this.player;
     const sim = player ? player.sim : this.sim;
@@ -773,12 +871,16 @@ export class Engine {
     }
 
     let label = st.demo.label;
+    const driving = !player && st.demo.status !== 'playing' && st.demo.status !== 'paused' && !st.result;
+    if (!driving) this.smoother.clear();
     if (player) {
       // Replay: the live attempt is frozen; the replay sim is posed from keyframes.
       const crossed = player.advance(dt);
       player.apply();
       for (const e of crossed) this.replayEvent(e);
       if (this.exportKind === 'replay' && !player.playing && player.atEnd && (this.exportHold += dt) >= EXPORT_END_HOLD) void this.stopCapture();
+    } else if (this.paused) {
+      // Nothing moves.
     } else if (st.demo.status === 'playing' && this.demoPlan) {
       const step = dt * st.demo.speed;
       this.demoT = Math.min(this.demoPlan.duration, this.demoT + step);
@@ -794,12 +896,15 @@ export class Engine {
       }
       label = this.demoPlan.legs.find((l) => this.demoT >= l.t0 && this.demoT < l.t1)?.label ?? label;
       if (this.demoT >= this.demoPlan.duration) this.store.set({ demo: { ...st.demo, status: 'paused', t: this.demoT, label } });
-    } else if (st.demo.status !== 'paused' && !st.result) {
+    } else if (driving) {
       this.acc += dt;
       while (this.acc >= FIXED_DT) {
         const e0 = sim.events.length;
         sim.input = this.input.sample(FIXED_DT, sim.state.steerWheel, sim.state.gear, sim.state.v);
+        this.smoother.capture(sim);
         sim.step(FIXED_DT);
+        // After a closed result card the next recording starts when the car leaves P.
+        if (!this.recorder && sim.state.gear !== 'P') this.recorder = new ReplayRecorder({ scenarioId: st.scenarioId, vehicleId: st.vehicleId, mode: st.mode, trafficOn: st.trafficOn });
         this.recorder?.record(sim, this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P'), e0);
         this.acc -= FIXED_DT;
       }
@@ -843,15 +948,22 @@ export class Engine {
     const backup = this.backupManual ?? sim.state.gear === 'R';
     const focus = st.mode === 'learn' ? { x: this.built.layout.target.cx, z: this.built.layout.target.cz } : undefined;
     const brake = player ? player.brakeLight : this.input.braking || (sim.state.v === 0 && sim.state.gear !== 'P');
-    this.scene.update(sim, dt, { brake, backup, focus, bill: player ? player.bill : sim.bill });
-    this.scene.render(now / 1000);
-    // Copy the frame into the video while the WebGL drawing buffer is still valid.
-    if (this.exporter) this.exporter.drawFrame(this.scene.screenX(sim.bodyCenter()));
+    const cams = this.scene.cameras;
+    cams.head.active = this.head.active;
+    cams.head.yaw = this.head.viewYaw;
+    cams.head.pitch = this.head.viewPitch;
+    this.smoother.draw(sim, this.acc / FIXED_DT, () => {
+      this.scene.update(sim, this.paused ? 0 : dt, { brake, backup, focus, bill: player ? player.bill : sim.bill });
+      this.scene.render(now / 1000);
+      // Copy the frame into the video while the WebGL drawing buffer is still valid.
+      if (this.exporter) this.exporter.drawFrame(this.scene.screenX(sim.bodyCenter()));
+    });
 
-    const dry = Math.abs(sim.state.v) < 0.15 ? Math.abs(sim.steerRate) : 0;
+    const still = this.paused && !player;
+    const dry = !still && Math.abs(sim.state.v) < 0.15 ? Math.abs(sim.steerRate) : 0;
     this.sfx.update({
-      running: true, speed: sim.state.v, throttle: sim.input.throttle, dryScrub: dry,
-      pdcMin, pdcPeriod: sim.state.gear === 'P' ? Infinity : beepPeriod(pdcMin),
+      running: true, speed: still ? 0 : sim.state.v, throttle: still ? 0 : sim.input.throttle, dryScrub: dry,
+      pdcMin, pdcPeriod: still || sim.state.gear === 'P' ? Infinity : beepPeriod(pdcMin),
     });
 
     // HUD snapshot at ~20 Hz.

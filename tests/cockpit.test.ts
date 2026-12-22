@@ -218,3 +218,39 @@ describe('driver view width', () => {
     expect(hfov(cockpitFov(390 / 844, 'wide'), 390 / 844)).toBeGreaterThan(64);
   });
 });
+
+describe('phone landscape insets', () => {
+  it('keeps the mirrors in the top strip, between the buttons and off the road', async () => {
+    const { insetLayout } = await import('../src/render/cameraRig');
+    for (const [w, h, notch] of [[723, 265, 0], [640, 360, 0], [844, 390, 47], [932, 430, 59]])
+      for (const backup of [false, true]) {
+        const safe = { left: notch, right: notch };
+        const rects = insetLayout(w, h, 'cockpit', backup, true, safe).sort((a, b) => a.x - b.x);
+        expect(rects.map((r) => r.id)).toEqual(['mirrorL', backup ? 'backup' : 'mirrorRear', 'mirrorR']);
+        expect(rects[0].x).toBeGreaterThanOrEqual(notch + 50);
+        expect(rects[2].x + rects[2].w).toBeLessThanOrEqual(w - notch - 200);
+        for (const r of rects) expect(r.y + r.h).toBeLessThan(h * 0.4);
+        for (let i = 1; i < 3; i++) expect(rects[i].x).toBeGreaterThanOrEqual(rects[i - 1].x + rects[i - 1].w + 7);
+      }
+  });
+});
+
+describe('see-through car', () => {
+  it('keeps the road ahead solid and shows the car beside you, sooner on the passenger side', async () => {
+    const { SEE_THROUGH, seeThroughAt } = await import('../src/render/seeThrough');
+    expect(seeThroughAt(0)).toBe(0);
+    expect(seeThroughAt(0.15)).toBe(0);
+    expect(seeThroughAt(-0.5)).toBe(0);
+    expect(seeThroughAt(0.5)).toBeGreaterThan(0.6);
+    expect(seeThroughAt(Math.PI / 2)).toBe(SEE_THROUGH.strength);
+    expect(seeThroughAt(-Math.PI / 2)).toBe(SEE_THROUGH.strength);
+  });
+
+  it('keeps the desktop right mirror up in the sky, off the car parked on the right', async () => {
+    const { insetLayout } = await import('../src/render/cameraRig');
+    for (const [w, h] of [[1280, 720], [1440, 800], [1920, 1080]]) {
+      const r = insetLayout(w, h, 'cockpit', false, false).find((x) => x.id === 'mirrorR')!;
+      expect(r.y + r.h).toBeLessThan(h * 0.37);
+    }
+  });
+});

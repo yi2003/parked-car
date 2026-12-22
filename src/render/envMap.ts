@@ -2,7 +2,7 @@
 // (gradient sky + sun + skyline silhouettes outdoors; a dim concrete box with
 // rows of strip lights underground) is pre-filtered once with PMREMGenerator
 // and used as scene.environment, so paint, rims and glass pick up believable
-// reflections without downloading HDRIs.
+// reflections. Outdoors the photo sky replaces the gradient once it is loaded.
 
 import * as THREE from 'three';
 import type { Lighting } from '../levels/scenarios';
@@ -13,13 +13,14 @@ interface SkyDef {
   ground: [number, number, number];
   sun: [number, number, number];
   sunDir: [number, number, number];
+  gain: number; // brightness of the photo sky
   skyline: number; // brightness of building silhouettes
 }
 
 const SKIES: Record<Exclude<Lighting, 'garage'>, SkyDef> = {
-  day: { zenith: [0.16, 0.34, 0.75], horizon: [0.78, 0.85, 0.93], ground: [0.2, 0.19, 0.18], sun: [1, 0.93, 0.82], sunDir: [-0.45, 1, 0.3], skyline: 0.32 },
-  overcast: { zenith: [0.52, 0.55, 0.6], horizon: [0.74, 0.76, 0.79], ground: [0.22, 0.21, 0.2], sun: [0.35, 0.35, 0.36], sunDir: [0.3, 1, 0.2], skyline: 0.3 },
-  dusk: { zenith: [0.03, 0.04, 0.1], horizon: [0.85, 0.42, 0.22], ground: [0.05, 0.04, 0.04], sun: [1, 0.48, 0.2], sunDir: [-1, 0.35, -0.6], skyline: 0.05 },
+  day: { zenith: [0.16, 0.34, 0.75], horizon: [0.78, 0.85, 0.93], ground: [0.2, 0.19, 0.18], sun: [1, 0.93, 0.82], sunDir: [-0.45, 0.62, 0.3], gain: 1.15, skyline: 0.32 },
+  overcast: { zenith: [0.52, 0.55, 0.6], horizon: [0.74, 0.76, 0.79], ground: [0.22, 0.21, 0.2], sun: [0.35, 0.35, 0.36], sunDir: [0.3, 1, 0.2], gain: 1.1, skyline: 0.3 },
+  dusk: { zenith: [0.03, 0.04, 0.1], horizon: [0.85, 0.42, 0.22], ground: [0.05, 0.04, 0.04], sun: [1, 0.48, 0.2], sunDir: [-1, 0.35, -0.6], gain: 0.35, skyline: 0.05 },
 };
 
 const SKY_VERT = /* glsl */ `
@@ -31,11 +32,17 @@ void main() {
 
 const SKY_FRAG = /* glsl */ `
 uniform vec3 zenith; uniform vec3 horizon; uniform vec3 ground; uniform vec3 sun; uniform vec3 sunDir;
+uniform sampler2D photo; uniform float hasPhoto; uniform float gain;
 varying vec3 vDir;
 void main() {
   vec3 d = normalize(vDir);
   float h = d.y;
   vec3 c = h > 0.0 ? mix(horizon, zenith, pow(h, 0.55)) : mix(horizon * 0.55 + ground * 0.45, ground, pow(-h, 0.35));
+  if (hasPhoto > 0.5 && h > 0.0) {
+    vec2 uv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(d.y, -1.0, 1.0)) * 0.31830989 + 0.5);
+    c = textureLod(photo, uv, 0.0).rgb;
+    c *= gain * (1.0 + 2.0 * pow(max(c.r, max(c.g, c.b)), 4.0)); // give the clipped clouds back some of their brightness
+  }
   float s = max(dot(d, normalize(sunDir)), 0.0);
   c += sun * (pow(s, 900.0) * 80.0 + pow(s, 14.0) * 0.5);
   gl_FragColor = vec4(c, 1.0);
@@ -46,7 +53,7 @@ function rng(seed: number) {
   return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
 }
 
-function outdoorScene(def: SkyDef): THREE.Scene {
+function outdoorScene(def: SkyDef, photo?: THREE.Texture): THREE.Scene {
   const scene = new THREE.Scene();
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(100, 48, 24),
@@ -61,6 +68,9 @@ function outdoorScene(def: SkyDef): THREE.Scene {
         ground: { value: new THREE.Vector3(...def.ground) },
         sun: { value: new THREE.Vector3(...def.sun) },
         sunDir: { value: new THREE.Vector3(...def.sunDir) },
+        photo: { value: photo ?? null },
+        hasPhoto: { value: photo ? 1 : 0 },
+        gain: { value: def.gain },
       },
     }),
   );
@@ -130,18 +140,19 @@ function disposeScene(scene: THREE.Scene) {
   });
 }
 
-const cache = new Map<Lighting, THREE.WebGLRenderTarget>();
+const cache = new Map<string, THREE.WebGLRenderTarget>();
 
 /** Pre-filtered environment texture for a lighting mood (built once per renderer, then cached). */
-export function environmentMap(renderer: THREE.WebGLRenderer, kind: Lighting): THREE.Texture {
-  const hit = cache.get(kind);
+export function environmentMap(renderer: THREE.WebGLRenderer, kind: Lighting, photo?: THREE.Texture): THREE.Texture {
+  const key = photo ? `${kind}-photo` : kind;
+  const hit = cache.get(key);
   if (hit) return hit.texture;
-  const scene = kind === 'garage' ? garageScene() : outdoorScene(SKIES[kind]);
+  const scene = kind === 'garage' ? garageScene() : outdoorScene(SKIES[kind], photo);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const rt = pmrem.fromScene(scene, kind === 'garage' ? 0.015 : 0.02, 0.1, 200);
   pmrem.dispose();
   disposeScene(scene);
-  cache.set(kind, rt);
+  cache.set(key, rt);
   return rt.texture;
 }
 

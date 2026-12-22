@@ -823,3 +823,18 @@ export function buildScenario(def: ScenarioDef, vehicleId?: VehicleId): BuiltSce
   if (layout.traffic) layout.traffic = { ...layout.traffic, seed: def.index * 7919 + 13 };
   return { def, spec, layout, obstacles: layout.obstacles.map(obstacleFromDef), curbs: layout.curbs.map(curbFromDef) };
 }
+
+const fitCache = new Map<string, boolean>();
+
+/** Whether the car is small enough for this level's space (a pickup is longer than a garage bay). */
+export function carFits(def: ScenarioDef, vehicleId: VehicleId): boolean {
+  const key = `${def.id}:${vehicleId}`;
+  let fits = fitCache.get(key);
+  if (fits === undefined) {
+    const spec = VEHICLES[vehicleId];
+    const t = def.build(spec).target;
+    fits = spec.width <= t.width && spec.length <= t.length;
+    fitCache.set(key, fits);
+  }
+  return fits;
+}

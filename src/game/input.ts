@@ -28,7 +28,11 @@ export type Action =
   | { type: 'mute' }
   | { type: 'traffic' }
   | { type: 'view' }
+  | { type: 'seeThrough' }
+  | { type: 'steering' }
+  | { type: 'head' }
   | { type: 'demo' }
+  | { type: 'close' } // put the result card away
   | { type: 'drive' }; // any driving key (takes over from the Auto-Demo)
 
 /** Below this speed (m/s) the car counts as stopped for an auto-shift. */
@@ -39,8 +43,19 @@ export const AUTO_SHIFT_DELAY = 0.15;
 /** Keyboard pedal: starts at a crawl, builds to full while held; a tap lasts at least NUDGE_TIME. */
 export const KB = { start: 0.1, rise: 0.22, nudgeTime: 0.2 } as const;
 
-/** Keyboard steering: a tap turns the wheel gently, holding builds to `max` of the full rate over `ramp` s. */
-export const KB_STEER = { start: 0.25, max: 0.8, ramp: 0.9 } as const;
+export type SteeringMode = 'easy' | 'real';
+
+/**
+ * How your hands reach the steering wheel; the car itself steers the same in both.
+ * Keyboard: a tap turns the wheel gently, holding builds to `max` of the full rate
+ * over `ramp` s, and turning back toward straight runs `unwind` times quicker.
+ * `quick` lifts the hand-speed limit; `gear` is wheel degrees per degree of thumb
+ * on the touch wheel.
+ */
+export const STEERING = {
+  easy: { start: 0.25, max: 1.2, ramp: 0.5, unwind: 1.5, quick: 1.8, gear: 2 },
+  real: { start: 0.25, max: 0.8, ramp: 0.9, unwind: 1, quick: 1, gear: 1 },
+} as const;
 
 /** Stick tuning shared by the on-screen sticks and gamepads. */
 export const STICK = {
@@ -73,6 +88,14 @@ type Source = 'kb' | 'stick' | 'pad';
 
 const DRIVE_KEYS = new Set(['KeyW', 'KeyS', 'KeyA', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
 
+/** Gamepad buttons (standard mapping): A / ✕ park, B / ○ close the result, Y / △ camera, Start restart. */
+const PAD_BUTTONS: readonly [number, Action][] = [
+  [0, { type: 'shift', gear: 'P' }],
+  [1, { type: 'close' }],
+  [3, { type: 'camera' }],
+  [9, { type: 'reset' }],
+];
+
 export class InputManager {
   private keys = new Set<string>();
   /** Drive keys pressed since the last sample (a tap shorter than a frame still nudges). */
@@ -103,14 +126,19 @@ export class InputManager {
    */
   wheel = { held: false, target: 0, center: false };
   private wheelMode = false;
+  steering: SteeringMode = 'real';
   /** Last gamepad reading (null when none is connected). */
   pad: { x: number; y: number } | null = null;
   private padButtons: boolean[] = [];
+  private padDriving = false;
   /** Which device currently owns steering and the pedals. */
   private steerSrc: Source = 'kb';
   private driveSrc: Source = 'kb';
   private stickThrottle = 0;
-  glance = 0;
+  /** Looking out of a side window (−1 left, +1 right); works while a demo or replay runs too. */
+  get glance() {
+    return this.has('KeyZ') ? -1 : this.has('KeyX') ? 1 : 0;
+  }
 
   constructor(
     private onAction: (a: Action) => void,
@@ -128,13 +156,18 @@ export class InputManager {
     }
   }
 
-  /** Read the first connected gamepad (standard mapping: LX = axes[0], RY = axes[3], up = −1). */
-  private pollGamepad() {
+  /**
+   * Read the first connected gamepad (standard mapping: LX = axes[0], RY = axes[3], up = −1).
+   * The engine calls this every frame, so the buttons also work on the result card.
+   */
+  pollGamepad() {
     const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = Array.from(pads ?? []).find((p) => p && p.connected && p.axes.length >= 4);
     if (!gp) {
       if (this.pad) {
         this.pad = null;
+        this.padButtons = [];
+        this.padDriving = false;
         if (this.steerSrc === 'pad') this.steerSrc = this.sticks.enabled ? 'stick' : 'kb';
         if (this.driveSrc === 'pad') this.driveSrc = this.sticks.enabled ? 'stick' : 'kb';
       }
@@ -142,19 +175,27 @@ export class InputManager {
     }
     this.pad = { x: gp.axes[0], y: -gp.axes[3] };
     if (Math.abs(this.pad.x) > STICK.steerDeadzone) this.steerSrc = 'pad';
-    if (Math.abs(this.pad.y) > STICK.driveBand) {
-      if (this.driveSrc !== 'pad') this.onAction({ type: 'drive' });
-      this.driveSrc = 'pad';
-    }
-    // Y / △ cycles the camera (edge-triggered).
+    const driving = Math.abs(this.pad.y) > STICK.driveBand;
+    if (driving) this.driveSrc = 'pad';
+    if (driving && !this.padDriving) this.onAction({ type: 'drive' });
+    this.padDriving = driving;
+    // Buttons are edge-triggered.
     const pressed = gp.buttons.map((b) => b.pressed);
-    if (pressed[3] && !this.padButtons[3]) this.onAction({ type: 'camera' });
+    const before = this.padButtons;
     this.padButtons = pressed;
+    for (const [i, a] of PAD_BUTTONS) if (pressed[i] && !before[i]) this.onAction(a);
   }
 
   private down = (e: KeyboardEvent) => {
+    // Browser shortcuts (Ctrl+R, Cmd+C …) are not game keys.
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) {
+      // A dropdown or slider keeps its arrows, digits and Space; a letter means the player is driving again.
+      if (t.tagName === 'TEXTAREA' || !e.code.startsWith('Key')) return;
+      t.blur();
+      e.preventDefault();
+    }
     if (DRIVE_KEYS.has(e.code) || e.code.startsWith('Arrow')) e.preventDefault();
     if (e.repeat) {
       this.keys.add(e.code);
@@ -186,8 +227,14 @@ export class InputManager {
         return this.onAction({ type: 'backup' });
       case 'KeyM':
         return this.onAction({ type: 'mute' });
+      case 'KeyF':
+        return this.onAction({ type: 'head' });
       case 'KeyV':
         return this.onAction({ type: 'view' });
+      case 'KeyG':
+        return this.onAction({ type: 'seeThrough' });
+      case 'KeyL':
+        return this.onAction({ type: 'steering' });
       case 'KeyT':
         return this.onAction({ type: 'traffic' });
       case 'KeyP':
@@ -196,10 +243,13 @@ export class InputManager {
   };
 
   private up = (e: KeyboardEvent) => this.keys.delete(e.code);
-  private blur = () => {
+  /** Let go of every key (window lost focus, or the game was paused). */
+  private blur = () => this.releaseKeys();
+
+  releaseKeys() {
     this.keys.clear();
     this.tapped.clear();
-  };
+  }
 
   attach() {
     window.addEventListener('keydown', this.down);
@@ -228,8 +278,6 @@ export class InputManager {
     this.tapped.clear();
     const left = this.has('KeyA', 'ArrowLeft');
     const right = this.has('KeyD', 'ArrowRight');
-    this.glance = this.has('KeyZ') ? -1 : this.has('KeyX') ? 1 : 0;
-    this.pollGamepad();
     if (left || right) this.steerSrc = 'kb';
     else if (this.sticks.enabled && (this.sticks.xHeld || this.wheel.held || this.wheel.center)) this.steerSrc = 'stick';
     if (this.wheel.held || this.wheel.center) this.wheelMode = true;
@@ -295,26 +343,29 @@ export class InputManager {
   }
 
   private steerCommand(left: boolean, right: boolean, currentWheel: number): DriverInput['steer'] {
+    const { start, max, ramp, unwind, quick } = STEERING[this.steering];
     if (left || right) {
-      const gain = Math.min(KB_STEER.max, KB_STEER.start + ((KB_STEER.max - KB_STEER.start) * this.kbSteerHold) / KB_STEER.ramp);
-      return { mode: 'rate', value: ((left ? 1 : 0) - (right ? 1 : 0)) * gain };
+      const dir = (left ? 1 : 0) - (right ? 1 : 0);
+      const top = dir * currentWheel < 0 ? max * unwind : max;
+      const gain = Math.min(top, start + ((top - start) * this.kbSteerHold) / ramp);
+      return { mode: 'rate', value: (dir * gain) / quick, quick };
     }
     if (this.steerSrc === 'kb') return { mode: 'target', value: currentWheel, active: false };
     if (this.steerSrc === 'stick' && this.wheelMode) {
       const lim = maxWheelAngle(this.spec());
       if (this.wheel.held) {
         this.wheel.center = false;
-        return { mode: 'target', value: Math.max(-lim, Math.min(lim, this.wheel.target)), active: true };
+        return { mode: 'target', value: Math.max(-lim, Math.min(lim, this.wheel.target)), active: true, quick };
       }
       if (this.wheel.center) {
         if (Math.abs(currentWheel) < 1e-3) this.wheel.center = false;
-        else return { mode: 'target', value: 0, active: true };
+        else return { mode: 'target', value: 0, active: true, quick };
       }
       return { mode: 'target', value: currentWheel, active: false };
     }
     // Sticks: the wheel follows the stick and springs back to centre when it is released.
     const x = this.steerSrc === 'pad' ? (this.pad?.x ?? 0) : this.sticks.xHeld ? this.sticks.x : 0;
-    return { mode: 'target', value: -steerCurve(x) * maxWheelAngle(this.spec()), active: true };
+    return { mode: 'target', value: -steerCurve(x) * maxWheelAngle(this.spec()), active: true, quick };
   }
 
   /** Brake lights: handbrake, or the drivetrain braking itself after a release / direction change. */

@@ -1,9 +1,9 @@
 // On-screen driving controls for touch screens.
 //   Steering wheel (bottom-left): grab it anywhere and turn it round with your
-//   thumb; it turns 1:1 with the finger, up to the car's full lock (about 1.5
-//   turns each way, re-grip to go further). The drawn wheel always shows the
-//   real hand-wheel angle — 12 o'clock stripe, outer arc = share of full lock,
-//   readout in the middle. Let go and it stays put, like a real wheel (it
+//   thumb, up to the car's full lock. The rim always stays under the thumb:
+//   with Real steering it is the real wheel (about 1.5 turns each way, re-grip
+//   to go further), with Easy each degree of thumb is two degrees of wheel.
+//   Outer arc = share of full lock, readout in the middle = real wheel angle. Let go and it stays put, like a real wheel (it
 //   self-centres slowly while rolling forward); double-tap to straighten it.
 //   Drive stick (bottom-right): one vertical axis. Up = forward, the centre
 //   band (or letting go) = smooth stop and hold, down = reverse.
@@ -14,28 +14,35 @@
 import { useEffect, useRef } from 'react';
 import type { Engine } from '../game/engine';
 import type { Gear } from '../physics/ackermann';
-import { STICK, driveZone } from '../game/input';
+import { STEERING, STICK, driveZone } from '../game/input';
 import { maxWheelAngle } from '../levels/vehicles';
 
-const DRIVE_TRAVEL = 70; // px from centre to full throttle
+const PUCK = 62; // px, .stick-puck in styles.css
+const PUCK_MARGIN = 2; // px left at the end of the slot at full throttle
 
 type Axis = 'x' | 'y';
 
-function useStick(engine: Engine, axis: Axis, travel: number, onValue: (v: number, held: boolean) => void) {
+function useStick(engine: Engine, axis: Axis, onValue: (v: number, held: boolean) => void) {
   const root = useRef<HTMLDivElement>(null);
   const puck = useRef<HTMLDivElement>(null);
   const active = useRef<number | null>(null);
+  // px from centre to full deflection: the slot is shorter on phones in landscape.
+  const travelNow = () => {
+    const slot = puck.current?.parentElement;
+    return ((axis === 'x' ? slot?.offsetWidth : slot?.offsetHeight) ?? 206) / 2 - PUCK / 2 - PUCK_MARGIN;
+  };
 
   const place = (v: number, spring: boolean) => {
     const el = puck.current;
     if (!el) return;
+    const travel = travelNow();
     el.style.transition = spring ? 'transform 0.2s cubic-bezier(0.3, 1.5, 0.5, 1)' : 'none';
     el.style.transform = axis === 'x' ? `translate(${v * travel}px, 0)` : `translate(0, ${-v * travel}px)`;
   };
   const read = (e: React.PointerEvent) => {
     const r = root.current!.getBoundingClientRect();
     const d = axis === 'x' ? e.clientX - (r.left + r.width / 2) : r.top + r.height / 2 - e.clientY;
-    return Math.max(-1, Math.min(1, d / travel));
+    return Math.max(-1, Math.min(1, d / travelNow()));
   };
   const release = (e: React.PointerEvent) => {
     if (active.current !== e.pointerId) return;
@@ -100,14 +107,17 @@ function SteeringWheel({ engine }: { engine: Engine }) {
   useEffect(() => {
     let raf = 0;
     let shown = NaN;
+    let shownGear = 0;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const a = engine.steerWheelNow;
-      if (a === shown) return;
+      const gear = STEERING[engine.input.steering].gear;
+      if (a === shown && gear === shownGear) return;
       shown = a;
+      shownGear = gear;
       const deg = (a * 180) / Math.PI;
       const lock = (maxWheelAngle(engine.vehicleSpec) * 180) / Math.PI;
-      rim.current?.setAttribute('transform', `rotate(${(-deg).toFixed(2)})`);
+      rim.current?.setAttribute('transform', `rotate(${(-deg / gear).toFixed(2)})`);
       const arc = wheelArc(deg / lock, 70);
       const on = Math.abs(deg) > 1;
       if (arcOn.current) {
@@ -192,7 +202,7 @@ function SteeringWheel({ engine }: { engine: Engine }) {
         }
         const lim = maxWheelAngle(engine.vehicleSpec);
         // Screen angles grow clockwise; clockwise = turn right = negative.
-        s.target = Math.max(-lim, Math.min(lim, s.target - d));
+        s.target = Math.max(-lim, Math.min(lim, s.target - d * STEERING[engine.input.steering].gear));
         engine.input.wheel.target = s.target;
         engine.input.wheel.held = true;
       }}
@@ -223,13 +233,11 @@ function SteeringWheel({ engine }: { engine: Engine }) {
 }
 
 export function DualSticks({ engine, gear, holding }: { engine: Engine; gear: Gear; holding: boolean }) {
-  const drive = useStick(engine, 'y', DRIVE_TRAVEL, (v, held) => {
+  const drive = useStick(engine, 'y', (v, held) => {
     engine.input.sticks.y = v;
     engine.input.sticks.yHeld = held;
     if (drive.root.current) drive.root.current.dataset.zone = held ? driveZone(v) : 'brake';
   });
-
-  const band = STICK.driveBand * DRIVE_TRAVEL;
 
   return (
     <>
@@ -248,7 +256,7 @@ export function DualSticks({ engine, gear, holding }: { engine: Engine; gear: Ge
       <div className="stick stick-drive" ref={drive.root} data-zone="brake" {...drive.handlers} aria-label="Drive stick: up forward, centre stop, down reverse">
         <div className="stick-slot">
           <span className="zone-label fwd">▲ FWD</span>
-          <div className="zone-band" style={{ height: band * 2 }} />
+          <div className="zone-band" style={{ height: `calc((100% - ${PUCK + PUCK_MARGIN * 2}px) * ${STICK.driveBand})` }} />
           <span className={`zone-label brake ${holding ? 'lit' : ''}`}>● STOP</span>
           <span className="zone-label rev">▼ REV</span>
           <div className="stick-puck" ref={drive.puck} />

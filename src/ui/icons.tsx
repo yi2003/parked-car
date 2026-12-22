@@ -7,6 +7,7 @@ const PATHS = {
   menu: 'M4 6h16 M4 12h16 M4 18h16',
   guides: 'M7 21L10 3 M17 21L14 3 M12 5v2 M12 11v2 M12 17v2',
   backup: 'M4 6h16v12H4z M8 15l4-5 4 5',
+  fullscreen: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',
   close: 'M6 6l12 12 M18 6L6 18',
 } as const;
 

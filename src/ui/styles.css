@@ -9,6 +9,8 @@
   --warn: #ffd60a;
   --bad: #ff3b30;
   --radius: 14px;
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
   color-scheme: dark;
 }
 * { box-sizing: border-box; }
@@ -91,8 +93,8 @@ select option { background: #18222e; }
 .gear.on { color: #fff; background: #2f6fd6; border-color: transparent; }
 .gear.on.gear-R { background: #d64a2f; }
 .gear.on.gear-P { background: #5b6470; }
-.steer { display: flex; align-items: center; gap: 8px; color: #dfe7ef; }
-.steer-text { font-size: 13px; min-width: 96px; }
+.steer { display: flex; align-items: center; gap: 8px; color: #dfe7ef; padding: 0; border: 0; background: none; text-align: left; }
+.steer-text { font-size: 13px; min-width: 112px; white-space: nowrap; }
 .pdc { display: flex; align-items: center; gap: 6px; padding: 6px 10px; }
 .pdc.compact { padding: 4px; }
 .pdc-text { font-size: 13px; font-variant-numeric: tabular-nums; min-width: 64px; }
@@ -197,6 +199,7 @@ select option { background: #18222e; }
 .m-gear small { font-size: 10px; opacity: 0.8; }
 .m-bill { height: 44px; display: grid; place-items: center; padding: 0 10px; border-radius: 12px; background: rgba(255,255,255,0.07); font-weight: 700; }
 .m-tools { display: flex; gap: 6px; }
+.m-fs { display: none; }
 @media (orientation: portrait) {
   .ui-mobile .m-top { flex-wrap: wrap; }
   .m-title { order: 1; min-width: 120px; }
@@ -264,7 +267,7 @@ select option { background: #18222e; }
 }
 
 /* Narrow desktop windows: keep every top-bar button on screen. */
-@media (max-width: 1180px) {
+@media (max-width: 1340px) {
   .topbar { gap: 6px; padding: 0 8px; }
   .brand-name { display: none; }
   .tools { gap: 4px; }
@@ -272,14 +275,26 @@ select option { background: #18222e; }
   .seg button { padding: 6px 9px; }
 }
 
-/* Below ~1080 px the level / car pickers get their own row under the buttons. */
-@media (max-width: 1080px) {
+/* Below ~1800 px the level / car pickers get their own row under the buttons. */
+@media (max-width: 1800px) {
   .topbar { height: auto; flex-wrap: wrap; padding: 6px 8px; row-gap: 6px; }
   .selects { order: 3; flex-basis: 100%; }
   select { max-width: none; padding: 5px 10px; }
   .side-panel { top: 104px; }
   .toast { top: 108px; }
   .rec-indicator { top: 102px; }
+}
+@media (max-width: 1180px) {
+  .tools { gap: 3px; }
+  .pill { padding: 6px; font-size: 12px; letter-spacing: -0.01em; }
+  .pill.icon { padding: 6px 7px; }
+  .topbar .seg button { padding: 6px 7px; font-size: 12px; }
+}
+@media (max-width: 1030px) {
+  .topbar .brand { display: none; }
+  .tools { gap: 2px; }
+  .pill { padding: 5px 4px; font-size: 11px; }
+  .pill.icon { padding: 5px; }
 }
 
 /* Compact / mobile */
@@ -332,3 +347,70 @@ select option { background: #18222e; }
 }
 .m-sheet .panel-head { min-height: 44px; }
 .m-sheet .demo-row .btn.small { min-width: 44px; }
+
+/* Webcam head-tracking preview */
+.headcam { position: absolute; z-index: 9; bottom: 28px; right: 12px; width: 150px; border-radius: 12px; overflow: hidden;
+  background: rgba(10,14,20,0.72); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  font-size: 11px; color: #fff; }
+.stick-drive ~ .headcam { right: 170px; }
+.headcam-video { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #000; }
+.headcam-video video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); opacity: 0.85; }
+.headcam-scale { position: absolute; left: 10px; right: 10px; bottom: 6px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.25); }
+.headcam-dot { position: absolute; left: 50%; top: -3px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: #3ea6ff;
+  box-shadow: 0 0 0 2px rgba(0,0,0,0.5); }
+.headcam.noface .headcam-dot, .headcam.calibrating .headcam-dot { background: #ffb000; }
+.headcam-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; padding: 4px 6px; }
+.headcam-read { flex: 1 1 100%; min-width: 0; font-weight: 700; line-height: 1.25; }
+.headcam-read:empty { display: none; }
+.headcam.noface .headcam-read, .headcam.denied .headcam-read, .headcam.error .headcam-read { color: #ffb066; }
+.headcam-btn { border: 1px solid rgba(255,255,255,0.3); background: rgba(255,255,255,0.1); color: #fff; border-radius: 6px; padding: 2px 6px;
+  font-size: 11px; cursor: pointer; white-space: nowrap; }
+.ui-mobile .headcam { top: auto; right: max(8px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 236px); width: 112px; }
+@media (orientation: portrait) {
+  .ui-mobile .headcam { bottom: calc(max(8px, env(safe-area-inset-bottom)) + 296px); }
+}
+/* Landscape phones: no room for the picture, just a status bar under the mirrors (clear of the PDC and the wheel). */
+@media (orientation: landscape) {
+  .ui-mobile .headcam { bottom: auto; right: auto; top: calc(max(6px, env(safe-area-inset-top)) + 158px);
+    left: calc(max(8px, env(safe-area-inset-left)) + 92px); width: auto; max-width: 300px; }
+  .ui-mobile .headcam-video { aspect-ratio: auto; height: 0; overflow: visible; }
+  .ui-mobile .headcam-video video { display: none; }
+  .ui-mobile .headcam-scale { bottom: auto; top: -2px; }
+  .ui-mobile .headcam-bar { flex-wrap: nowrap; padding-top: 7px; }
+  .ui-mobile .headcam-read { flex: 1 1 auto; white-space: nowrap; }
+}
+
+/* Phones in landscape: keep the windshield clear. Buttons and mirrors share the top edge (insetLayout in
+   cameraRig.ts leaves room for them), speed / time / guide sit over the dashboard, controls in the corners. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .ui-mobile { --edge-b: max(8px, env(safe-area-inset-bottom)); --edge-l: max(6px, var(--safe-left)); --edge-r: max(6px, var(--safe-right));
+    --wheel: min(190px, 60dvh); --under-mirrors: calc(26dvh + 14px); }
+  .ui-mobile .m-top { inset: 0; display: block; padding: 0; border: 0; background: none; box-shadow: none; backdrop-filter: none;
+    -webkit-backdrop-filter: none; pointer-events: none; }
+  .ui-mobile .m-top > .m-icon { position: absolute; top: 6px; left: var(--edge-l); }
+  .ui-mobile .m-top .m-icon { pointer-events: auto; background: rgba(14,20,28,0.6); }
+  .ui-mobile .m-top .m-icon.on { background: rgba(38,96,150,0.75); }
+  .ui-mobile .m-tools { position: absolute; top: 6px; right: var(--edge-r); }
+  .ui-mobile .m-fs { display: grid; }
+  .ui-mobile .m-title b { display: none; }
+  .ui-mobile .m-title, .ui-mobile .m-gear, .ui-mobile .m-bill { position: absolute; bottom: var(--edge-b); height: 32px; border-radius: 10px; }
+  .ui-mobile .m-gear { left: 50%; transform: translateX(-50%); }
+  .ui-mobile .m-title { right: calc(50% + 84px); padding: 0 9px; justify-content: center; background: rgba(14,20,28,0.7); }
+  .ui-mobile .m-title span { color: var(--text); }
+  .ui-mobile .m-bill { left: calc(50% + 84px); background: rgba(14,20,28,0.7); }
+  .ui-mobile .m-bill.zero, .ui-mobile .replaying .m-title, .ui-mobile .replaying .m-gear, .ui-mobile .replaying .m-bill { display: none; }
+  .ui-mobile .m-status-col { bottom: calc(var(--edge-b) + 38px); left: calc(var(--edge-l) + var(--wheel) + 62px); right: calc(var(--edge-r) + 154px);
+    width: auto; max-width: none; transform: none; }
+  .ui-mobile .m-status { padding: 4px 10px; font-size: 12px; }
+  .ui-mobile .wheel-ctl { width: var(--wheel); height: var(--wheel); }
+  .ui-mobile .m-pdc { top: auto; bottom: var(--edge-b); left: calc(var(--edge-l) + var(--wheel) + 4px); }
+  .ui-mobile .m-pdc .pdc { padding: 4px; }
+  .ui-mobile .m-pdc svg { display: block; width: 44px; height: 60px; }
+  .ui-mobile .stick-drive { width: 84px; height: auto; }
+  .ui-mobile .stick-slot { height: min(206px, calc(100dvh - 72px)); }
+  .ui-mobile .zone-label { right: auto; left: 0; width: 100%; text-align: center; }
+  .ui-mobile .zone-label.brake { display: none; }
+  .ui-mobile .park-btn { right: calc(max(8px, var(--safe-right)) + 94px); bottom: var(--edge-b); }
+  .ui-mobile .toast, .ui-mobile .rec-indicator, .ui-mobile .headcam { top: var(--under-mirrors); }
+  .ui-mobile .headcam { left: calc(var(--edge-l) + 50px); }
+}
