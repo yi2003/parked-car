@@ -312,9 +312,9 @@ export class SceneManager {
   }
 
   render(time: number) {
-    if (!this.rig) return;
+    if (!this.rig || !this.spec) return;
     this.renderer.shadowMap.needsUpdate = true;
-    this.cameras.render(this.renderer, this.scene, this.rig, time);
+    this.cameras.render(this.renderer, this.scene, this.rig, this.spec, time);
   }
 
   resize() {

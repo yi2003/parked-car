@@ -241,7 +241,9 @@ describe('see-through car', () => {
     expect(seeThroughAt(0)).toBe(0);
     expect(seeThroughAt(0.15)).toBe(0);
     expect(seeThroughAt(-0.5)).toBe(0);
-    expect(seeThroughAt(0.5)).toBeGreaterThan(0.6);
+    expect(seeThroughAt(0.5)).toBeGreaterThan(0.4);
+    // Tinted, not gone: the car around you still has to show.
+    expect(SEE_THROUGH.strength).toBeLessThan(0.6);
     expect(seeThroughAt(Math.PI / 2)).toBe(SEE_THROUGH.strength);
     expect(seeThroughAt(-Math.PI / 2)).toBe(SEE_THROUGH.strength);
   });

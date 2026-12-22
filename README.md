@@ -79,6 +79,7 @@ still look further around.
 **See-through car** (`G`, the **See-through** pill, or the mobile menu; on by default): in the driver
 view the doors, pillars and the passenger half of the dashboard turn to tinted glass, so the car parked
 beside you, the curb and the gap stay in sight. The gauges, steering wheel and the road ahead stay solid.
+A light-blue line marks the edge of your own car, with a pole on each front corner, so you can line it up.
 It draws the scene twice, so switch it off if a slow device stutters (`src/render/seeThrough.ts`).
 
 **Head tracking** (`F`, the **Head track** pill, or the mobile menu): the webcam / front camera

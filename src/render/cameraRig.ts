@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { LAYER_INTERIOR, type VehicleRig } from '../assets/vehicleLoader';
+import type { VehicleSpec } from '../levels/vehicles';
 import { LAYER_BACKUP, LAYER_CEILING, LAYER_OVERLAY } from './environment';
 import { SeeThrough } from './seeThrough';
 
@@ -409,7 +410,7 @@ export class CameraRig {
   }
 
   /** Render the frame: main view, throttled mirror/backup targets, and HUD insets. */
-  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, rig: VehicleRig, time: number) {
+  render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, rig: VehicleRig, spec: VehicleSpec, time: number) {
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
     this.insets = insetLayout(w, h, this.mode, this.backupEnabled, this.compact ?? undefined, this.safe);
@@ -437,7 +438,7 @@ export class CameraRig {
     const fog = scene.fog;
     if (this.mode === 'top' || this.mode === 'orbit') scene.fog = null;
     const glass = this.mode === 'cockpit' && this.seeThrough;
-    if (glass) this.glass.capture(renderer, scene, this.cockpit, rig.root);
+    if (glass) this.glass.capture(renderer, scene, this.cockpit, rig.root, spec);
     renderer.render(scene, this.active);
     if (glass) this.glass.blend(renderer, this.cockpit, rig.root);
     scene.fog = fog;
